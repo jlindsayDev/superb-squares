@@ -1,0 +1,15 @@
+name = "superbowl-squares"
+main = "./worker.ts"
+compatibility_date = "2026-12-09"
+compatibility_flags = ["nodejs_compat"]
+
+[assets]
+directory = "./dist"
+binding = "ASSETS"
+not_found_handling = "single-page-application"
+run_worker_first = ["/api/*"]
+
+[[d1_databases]]
+binding = "superbowl"
+database_name = "superbowl"
+database_id = "4c15243d-f56e-4418-bf79-120743c54d2f"
