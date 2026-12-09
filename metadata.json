@@ -1,0 +1,6 @@
+{
+  "name": "Bobcats Super Bowl Squares",
+  "description": "Live Super Bowl Squares fundraiser board, quarterly winners tracker, and organizer dashboard for the Bobcats softball team.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

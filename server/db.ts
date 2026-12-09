@@ -1,0 +1,613 @@
+import Database from 'better-sqlite3';
+import crypto from 'crypto';
+import fs from 'fs';
+import path from 'path';
+import { fileURLToPath } from 'url';
+import type {
+  AdminOverviewResponse,
+  BoardConfig,
+  BoardStats,
+  PasskeyRecord,
+  PublicBoardResponse,
+  PurchaseMode,
+  QuarterKey,
+  QuarterResult,
+  SquareCell,
+  SupporterRecord,
+  TopSupporter,
+  TransactionRecord,
+} from '../src/shared/types.ts';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const dataDir = path.resolve(__dirname, '..', 'data');
+if (!fs.existsSync(dataDir)) {
+  fs.mkdirSync(dataDir, { recursive: true });
+}
+
+const dbPath = path.join(dataDir, 'bobcats-squares.db');
+export const db = new Database(dbPath);
+db.pragma('journal_mode = WAL');
+db.pragma('foreign_keys = ON');
+
+// Apply Cloudflare D1-compatible SQLite schema
+const schemaSql = fs.readFileSync(path.join(__dirname, 'schema.sql'), 'utf-8');
+db.exec(schemaSql);
+
+const QUARTER_LABELS: Record<QuarterKey, string> = {
+  Q1: '1st Quarter',
+  Q2: 'Halftime',
+  Q3: '3rd Quarter',
+  Q4: 'Final Score',
+};
+
+function ensureBaseRows(): void {
+  const existingConfig = db.prepare('SELECT id FROM board_config WHERE id = 1').get();
+  if (!existingConfig) {
+    db.prepare(`
+      INSERT INTO board_config (
+        id, team_a_name, team_b_name, square_price_cents, america_mode_price_cents,
+        pot_split_percent, numbers_locked, col_numbers_json, row_numbers_json,
+        venmo_handle, venmo_url, contact_primary, contact_secondary,
+        q1_pct, q2_pct, q3_pct, q4_pct
+      ) VALUES (
+        1, 'Kansas City', 'Philadelphia', 2000, 10000,
+        50, 0, NULL, NULL,
+        '@BobcatsSoftball', 'https://venmo.com/u/BobcatsSoftball',
+        'Doug Smith', 'Josh Lindsay',
+        15, 25, 20, 40
+      )
+    `).run();
+  }
+
+  const squareCountRow = db.prepare('SELECT COUNT(*) as cnt FROM squares').get() as { cnt: number };
+  if (squareCountRow.cnt === 0) {
+    const insertSquare = db.prepare('INSERT INTO squares (row_index, col_index) VALUES (?, ?)');
+    const seedGrid = db.transaction(() => {
+      for (let r = 0; r < 10; r++) {
+        for (let c = 0; c < 10; c++) {
+          insertSquare.run(r, c);
+        }
+      }
+    });
+    seedGrid();
+  }
+
+  const quarterCountRow = db.prepare('SELECT COUNT(*) as cnt FROM quarter_scores').get() as { cnt: number };
+  if (quarterCountRow.cnt === 0) {
+    const insertQuarter = db.prepare('INSERT INTO quarter_scores (quarter, team_a_score, team_b_score, is_finalized) VALUES (?, NULL, NULL, 0)');
+    const seedQuarters = db.transaction(() => {
+      for (const q of ['Q1', 'Q2', 'Q3', 'Q4'] as QuarterKey[]) {
+        insertQuarter.run(q);
+      }
+    });
+    seedQuarters();
+  }
+}
+
+function seedStarterFundraiserIfEmpty(): void {
+  const txCount = (db.prepare('SELECT COUNT(*) as cnt FROM transactions').get() as { cnt: number }).cnt;
+  const supCount = (db.prepare('SELECT COUNT(*) as cnt FROM supporters').get() as { cnt: number }).cnt;
+  if (txCount > 0 || supCount > 0) return;
+
+  // Seed an authentic early-stage Bobcats fundraiser so the grid, leaderboard,
+  // and America Mode showcase live state immediately (admins can clear anytime).
+  const starterPurchases: Array<{
+    name: string;
+    contact: string;
+    mode: PurchaseMode;
+    squares: Array<[number, number]>;
+    amountCents: number;
+    method: string;
+    notes: string;
+    minutesAgo: number;
+  }> = [
+    {
+      name: 'Mike Reynolds',
+      contact: 'mike.reynolds@example.com',
+      mode: 'standard',
+      squares: [[0, 2], [3, 7], [6, 1], [8, 5], [2, 9]],
+      amountCents: 10000,
+      method: 'Venmo',
+      notes: 'Go Bobcats! 5 squares',
+      minutesAgo: 420,
+    },
+    {
+      name: 'Sarah Jenkins',
+      contact: '555-0142',
+      mode: 'america_mode',
+      squares: [[4, 4]],
+      amountCents: 10000,
+      method: 'Venmo',
+      notes: 'America Mode pick — center square!',
+      minutesAgo: 380,
+    },
+    {
+      name: 'Coach Greg Miller',
+      contact: '555-0188',
+      mode: 'standard',
+      squares: [[1, 1], [5, 8], [9, 3], [7, 0]],
+      amountCents: 10000,
+      method: 'Cash',
+      notes: '4 squares + $20 extra for new softballs',
+      minutesAgo: 310,
+    },
+    {
+      name: 'Carlos Vega',
+      contact: '@carlosvega',
+      mode: 'standard',
+      squares: [[0, 7], [2, 3], [4, 9]],
+      amountCents: 6000,
+      method: 'Venmo',
+      notes: '3 random squares',
+      minutesAgo: 260,
+    },
+    {
+      name: 'Hannah Brooks',
+      contact: 'hannah.b@example.com',
+      mode: 'america_mode',
+      squares: [[7, 7]],
+      amountCents: 12000,
+      method: 'Venmo',
+      notes: 'Lucky 7-7 America Mode!',
+      minutesAgo: 215,
+    },
+    {
+      name: 'Tyler & Kim Shaw',
+      contact: '555-0194',
+      mode: 'standard',
+      squares: [[1, 6], [5, 2], [8, 8], [3, 0]],
+      amountCents: 8000,
+      method: 'Venmo',
+      notes: '4 squares',
+      minutesAgo: 170,
+    },
+    {
+      name: 'Devon Patel',
+      contact: '@devonp',
+      mode: 'standard',
+      squares: [[2, 5], [6, 6]],
+      amountCents: 4000,
+      method: 'Cash',
+      notes: 'Paid Doug at practice',
+      minutesAgo: 115,
+    },
+    {
+      name: 'Rachel Okafor',
+      contact: '555-0167',
+      mode: 'standard',
+      squares: [[9, 9], [4, 0], [0, 5]],
+      amountCents: 6000,
+      method: 'Venmo',
+      notes: '3 squares for the team',
+      minutesAgo: 65,
+    },
+  ];
+
+  const insertSupporter = db.prepare('INSERT INTO supporters (name, contact) VALUES (?, ?)');
+  const insertTx = db.prepare(`
+    INSERT INTO transactions (
+      supporter_id, purchase_mode, square_count, amount_paid_cents,
+      pot_cents, organizer_cents, payment_method, notes, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, datetime('now', ?))
+  `);
+  const updateSquare = db.prepare(`
+    UPDATE squares
+    SET supporter_id = ?, transaction_id = ?, purchase_mode = ?, assigned_at = datetime('now', ?)
+    WHERE row_index = ? AND col_index = ?
+  `);
+
+  const seed = db.transaction(() => {
+    for (const item of starterPurchases) {
+      const supRes = insertSupporter.run(item.name, item.contact);
+      const supporterId = Number(supRes.lastInsertRowid);
+      const squareCount = item.squares.length;
+      const potCents =
+        item.mode === 'america_mode'
+          ? 0
+          : Math.min(item.amountCents, Math.round(squareCount * 2000 * 0.5));
+      const organizerCents = item.amountCents - potCents;
+      const offset = `-${item.minutesAgo} minutes`;
+
+      const txRes = insertTx.run(
+        supporterId,
+        item.mode,
+        squareCount,
+        item.amountCents,
+        potCents,
+        organizerCents,
+        item.method,
+        item.notes,
+        offset
+      );
+      const txId = Number(txRes.lastInsertRowid);
+
+      for (const [r, c] of item.squares) {
+        updateSquare.run(supporterId, txId, item.mode, offset, r, c);
+      }
+    }
+  });
+  seed();
+}
+
+ensureBaseRows();
+seedStarterFundraiserIfEmpty();
+
+interface RawConfigRow {
+  team_a_name: string;
+  team_b_name: string;
+  square_price_cents: number;
+  america_mode_price_cents: number;
+  pot_split_percent: number;
+  numbers_locked: number;
+  col_numbers_json: string | null;
+  row_numbers_json: string | null;
+  venmo_handle: string;
+  venmo_url: string;
+  contact_primary: string;
+  contact_secondary: string;
+  q1_pct: number;
+  q2_pct: number;
+  q3_pct: number;
+  q4_pct: number;
+}
+
+export function getBoardConfig(): BoardConfig {
+  const row = db.prepare('SELECT * FROM board_config WHERE id = 1').get() as RawConfigRow;
+  return {
+    teamAName: row.team_a_name,
+    teamBName: row.team_b_name,
+    squarePriceCents: row.square_price_cents,
+    americaModePriceCents: row.america_mode_price_cents,
+    potSplitPercent: row.pot_split_percent,
+    numbersLocked: row.numbers_locked === 1,
+    colNumbers: row.col_numbers_json ? (JSON.parse(row.col_numbers_json) as number[]) : null,
+    rowNumbers: row.row_numbers_json ? (JSON.parse(row.row_numbers_json) as number[]) : null,
+    venmoHandle: row.venmo_handle,
+    venmoUrl: row.venmo_url,
+    contactPrimary: row.contact_primary,
+    contactSecondary: row.contact_secondary,
+    q1Pct: row.q1_pct,
+    q2Pct: row.q2_pct,
+    q3Pct: row.q3_pct,
+    q4Pct: row.q4_pct,
+  };
+}
+
+export function getPublicBoard(): PublicBoardResponse {
+  const config = getBoardConfig();
+
+  const rawSquares = db
+    .prepare(`
+      SELECT
+        sq.id,
+        sq.row_index,
+        sq.col_index,
+        sq.supporter_id,
+        sup.name AS supporter_name,
+        sq.purchase_mode,
+        sq.assigned_at
+      FROM squares sq
+      LEFT JOIN supporters sup ON sup.id = sq.supporter_id
+      ORDER BY sq.row_index ASC, sq.col_index ASC
+    `)
+    .all() as Array<{
+      id: number;
+      row_index: number;
+      col_index: number;
+      supporter_id: number | null;
+      supporter_name: string | null;
+      purchase_mode: PurchaseMode | null;
+      assigned_at: string | null;
+    }>;
+
+  const totalsRow = db
+    .prepare(`
+      SELECT
+        COALESCE(SUM(amount_paid_cents), 0) AS total_collected,
+        COALESCE(SUM(pot_cents), 0) AS total_pot,
+        COALESCE(SUM(organizer_cents), 0) AS total_organizer
+      FROM transactions
+    `)
+    .get() as {
+      total_collected: number;
+      total_pot: number;
+      total_organizer: number;
+    };
+
+  let squaresSold = 0;
+  let standardSquaresSold = 0;
+  let americaModeSquaresSold = 0;
+  for (const s of rawSquares) {
+    if (s.supporter_id !== null) {
+      squaresSold++;
+      if (s.purchase_mode === 'america_mode') {
+        americaModeSquaresSold++;
+      } else {
+        standardSquaresSold++;
+      }
+    }
+  }
+
+  const stats: BoardStats = {
+    totalSquares: 100,
+    squaresSold,
+    squaresRemaining: 100 - squaresSold,
+    standardSquaresSold,
+    americaModeSquaresSold,
+    totalCollectedCents: totalsRow.total_collected,
+    prizePotCents: totalsRow.total_pot,
+    organizerNetCents: totalsRow.total_organizer,
+  };
+
+  const pctByQuarter: Record<QuarterKey, number> = {
+    Q1: config.q1Pct,
+    Q2: config.q2Pct,
+    Q3: config.q3Pct,
+    Q4: config.q4Pct,
+  };
+
+  const rawQuarters = db
+    .prepare('SELECT quarter, team_a_score, team_b_score, is_finalized FROM quarter_scores ORDER BY quarter ASC')
+    .all() as Array<{
+      quarter: QuarterKey;
+      team_a_score: number | null;
+      team_b_score: number | null;
+      is_finalized: number;
+    }>;
+
+  const winningMap = new Map<string, QuarterKey[]>();
+  const squareLookup = new Map<string, (typeof rawSquares)[number]>();
+  for (const sq of rawSquares) {
+    squareLookup.set(`${sq.row_index}-${sq.col_index}`, sq);
+  }
+
+  const quarters: QuarterResult[] = rawQuarters.map((q) => {
+    const payoutPercent = pctByQuarter[q.quarter];
+    const prizeCents = Math.round((stats.prizePotCents * payoutPercent) / 100);
+    const hasScores = q.team_a_score !== null && q.team_b_score !== null;
+    const teamADigit = hasScores ? q.team_a_score! % 10 : null;
+    const teamBDigit = hasScores ? q.team_b_score! % 10 : null;
+
+    let winningSquare: QuarterResult['winningSquare'] = null;
+    if (hasScores && config.numbersLocked && config.colNumbers && config.rowNumbers) {
+      const colIndex = config.colNumbers.indexOf(teamADigit!);
+      const rowIndex = config.rowNumbers.indexOf(teamBDigit!);
+      if (rowIndex >= 0 && colIndex >= 0) {
+        const key = `${rowIndex}-${colIndex}`;
+        const cell = squareLookup.get(key);
+        if (cell) {
+          winningSquare = {
+            rowIndex,
+            colIndex,
+            supporterId: cell.supporter_id,
+            supporterName: cell.supporter_name,
+            purchaseMode: cell.purchase_mode,
+          };
+          const existing = winningMap.get(key) ?? [];
+          existing.push(q.quarter);
+          winningMap.set(key, existing);
+        }
+      }
+    }
+
+    return {
+      quarter: q.quarter,
+      label: QUARTER_LABELS[q.quarter],
+      payoutPercent,
+      teamAScore: q.team_a_score,
+      teamBScore: q.team_b_score,
+      teamADigit,
+      teamBDigit,
+      isFinalized: q.is_finalized === 1,
+      prizeCents,
+      winningSquare,
+    };
+  });
+
+  const squares: SquareCell[] = rawSquares.map((sq) => ({
+    id: sq.id,
+    rowIndex: sq.row_index,
+    colIndex: sq.col_index,
+    supporterId: sq.supporter_id,
+    supporterName: sq.supporter_name,
+    purchaseMode: sq.purchase_mode,
+    assignedAt: sq.assigned_at,
+    winningQuarters: winningMap.get(`${sq.row_index}-${sq.col_index}`) ?? [],
+  }));
+
+  const rawTopSupporters = db
+    .prepare(`
+      SELECT
+        s.id AS supporter_id,
+        s.name,
+        COALESCE((SELECT COUNT(*) FROM squares sq WHERE sq.supporter_id = s.id), 0) AS total_squares,
+        COALESCE((SELECT COUNT(*) FROM squares sq WHERE sq.supporter_id = s.id AND sq.purchase_mode = 'standard'), 0) AS standard_squares,
+        COALESCE((SELECT COUNT(*) FROM squares sq WHERE sq.supporter_id = s.id AND sq.purchase_mode = 'america_mode'), 0) AS america_mode_squares,
+        COALESCE((SELECT SUM(t.amount_paid_cents) FROM transactions t WHERE t.supporter_id = s.id), 0) AS total_donated_cents
+      FROM supporters s
+      WHERE EXISTS (SELECT 1 FROM transactions t WHERE t.supporter_id = s.id)
+      ORDER BY total_donated_cents DESC, total_squares DESC, s.name ASC
+      LIMIT 15
+    `)
+    .all() as Array<{
+      supporter_id: number;
+      name: string;
+      total_squares: number;
+      standard_squares: number;
+      america_mode_squares: number;
+      total_donated_cents: number;
+    }>;
+
+  const topSupporters: TopSupporter[] = rawTopSupporters.map((r) => ({
+    supporterId: r.supporter_id,
+    name: r.name,
+    totalSquares: r.total_squares,
+    standardSquares: r.standard_squares,
+    americaModeSquares: r.america_mode_squares,
+    totalDonatedCents: r.total_donated_cents,
+  }));
+
+  return {
+    config,
+    stats,
+    squares,
+    quarters,
+    topSupporters,
+  };
+}
+
+export function getAdminOverview(): AdminOverviewResponse {
+  const board = getPublicBoard();
+
+  const rawSupporters = db
+    .prepare(`
+      SELECT
+        s.id,
+        s.name,
+        s.contact,
+        s.created_at,
+        COALESCE((SELECT COUNT(*) FROM squares sq WHERE sq.supporter_id = s.id), 0) AS total_squares,
+        COALESCE((SELECT SUM(t.amount_paid_cents) FROM transactions t WHERE t.supporter_id = s.id), 0) AS total_donated_cents
+      FROM supporters s
+      ORDER BY s.name ASC
+    `)
+    .all() as Array<{
+      id: number;
+      name: string;
+      contact: string;
+      created_at: string;
+      total_squares: number;
+      total_donated_cents: number;
+    }>;
+
+  const supporters: SupporterRecord[] = rawSupporters.map((s) => ({
+    id: s.id,
+    name: s.name,
+    contact: s.contact,
+    createdAt: s.created_at,
+    totalSquares: s.total_squares,
+    totalDonatedCents: s.total_donated_cents,
+  }));
+
+  const rawTransactions = db
+    .prepare(`
+      SELECT
+        t.id,
+        t.supporter_id,
+        s.name AS supporter_name,
+        s.contact AS supporter_contact,
+        t.purchase_mode,
+        t.square_count,
+        t.amount_paid_cents,
+        t.pot_cents,
+        t.organizer_cents,
+        t.payment_method,
+        t.notes,
+        t.created_at
+      FROM transactions t
+      JOIN supporters s ON s.id = t.supporter_id
+      ORDER BY t.created_at DESC, t.id DESC
+    `)
+    .all() as Array<{
+      id: number;
+      supporter_id: number;
+      supporter_name: string;
+      supporter_contact: string;
+      purchase_mode: PurchaseMode;
+      square_count: number;
+      amount_paid_cents: number;
+      pot_cents: number;
+      organizer_cents: number;
+      payment_method: string;
+      notes: string;
+      created_at: string;
+    }>;
+
+  const assignedSquaresRows = db
+    .prepare(`
+      SELECT transaction_id, row_index, col_index
+      FROM squares
+      WHERE transaction_id IS NOT NULL
+      ORDER BY row_index ASC, col_index ASC
+    `)
+    .all() as Array<{ transaction_id: number; row_index: number; col_index: number }>;
+
+  const sqByTx = new Map<number, Array<{ rowIndex: number; colIndex: number }>>();
+  for (const r of assignedSquaresRows) {
+    const arr = sqByTx.get(r.transaction_id) ?? [];
+    arr.push({ rowIndex: r.row_index, colIndex: r.col_index });
+    sqByTx.set(r.transaction_id, arr);
+  }
+
+  const transactions: TransactionRecord[] = rawTransactions.map((t) => ({
+    id: t.id,
+    supporterId: t.supporter_id,
+    supporterName: t.supporter_name,
+    supporterContact: t.supporter_contact,
+    purchaseMode: t.purchase_mode,
+    squareCount: t.square_count,
+    amountPaidCents: t.amount_paid_cents,
+    potCents: t.pot_cents,
+    organizerCents: t.organizer_cents,
+    paymentMethod: t.payment_method,
+    notes: t.notes,
+    createdAt: t.created_at,
+    assignedSquares: sqByTx.get(t.id) ?? [],
+  }));
+
+  const rawPasskeys = db
+    .prepare('SELECT id, label, created_at, last_used_at FROM admin_passkeys ORDER BY created_at ASC')
+    .all() as Array<{
+      id: string;
+      label: string;
+      created_at: string;
+      last_used_at: string | null;
+    }>;
+
+  const passkeys: PasskeyRecord[] = rawPasskeys.map((p) => ({
+    id: p.id,
+    label: p.label,
+    createdAt: p.created_at,
+    lastUsedAt: p.last_used_at,
+  }));
+
+  return {
+    ...board,
+    supporters,
+    transactions,
+    passkeys,
+  };
+}
+
+export function cryptoShuffle<T>(items: T[]): T[] {
+  const copy = [...items];
+  for (let i = copy.length - 1; i > 0; i--) {
+    const j = crypto.randomInt(0, i + 1);
+    const tmp = copy[i];
+    copy[i] = copy[j];
+    copy[j] = tmp;
+  }
+  return copy;
+}
+
+export function hashToken(rawToken: string): string {
+  return crypto.createHash('sha256').update(rawToken).digest('hex');
+}
+
+export function resetBoardData(): void {
+  const tx = db.transaction(() => {
+    db.prepare(`
+      UPDATE squares
+      SET supporter_id = NULL, transaction_id = NULL, purchase_mode = NULL, assigned_at = NULL
+    `).run();
+    db.prepare('DELETE FROM transactions').run();
+    db.prepare('DELETE FROM supporters').run();
+    db.prepare('UPDATE quarter_scores SET team_a_score = NULL, team_b_score = NULL, is_finalized = 0').run();
+    db.prepare(`
+      UPDATE board_config
+      SET numbers_locked = 0, col_numbers_json = NULL, row_numbers_json = NULL, updated_at = datetime('now')
+      WHERE id = 1
+    `).run();
+  });
+  tx();
+}

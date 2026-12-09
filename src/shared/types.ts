@@ -1,0 +1,124 @@
+export type PurchaseMode = 'standard' | 'america_mode';
+
+export type QuarterKey = 'Q1' | 'Q2' | 'Q3' | 'Q4';
+
+export interface BoardConfig {
+  teamAName: string;
+  teamBName: string;
+  squarePriceCents: number;
+  americaModePriceCents: number;
+  potSplitPercent: number;
+  numbersLocked: boolean;
+  colNumbers: number[] | null;
+  rowNumbers: number[] | null;
+  venmoHandle: string;
+  venmoUrl: string;
+  contactPrimary: string;
+  contactSecondary: string;
+  q1Pct: number;
+  q2Pct: number;
+  q3Pct: number;
+  q4Pct: number;
+}
+
+export interface SquareCell {
+  id: number;
+  rowIndex: number;
+  colIndex: number;
+  supporterId: number | null;
+  supporterName: string | null;
+  purchaseMode: PurchaseMode | null;
+  assignedAt: string | null;
+  winningQuarters: QuarterKey[];
+}
+
+export interface QuarterResult {
+  quarter: QuarterKey;
+  label: string;
+  payoutPercent: number;
+  teamAScore: number | null;
+  teamBScore: number | null;
+  teamADigit: number | null;
+  teamBDigit: number | null;
+  isFinalized: boolean;
+  prizeCents: number;
+  winningSquare: {
+    rowIndex: number;
+    colIndex: number;
+    supporterId: number | null;
+    supporterName: string | null;
+    purchaseMode: PurchaseMode | null;
+  } | null;
+}
+
+export interface TopSupporter {
+  supporterId: number;
+  name: string;
+  totalSquares: number;
+  standardSquares: number;
+  americaModeSquares: number;
+  totalDonatedCents: number;
+}
+
+export interface BoardStats {
+  totalSquares: number;
+  squaresSold: number;
+  squaresRemaining: number;
+  standardSquaresSold: number;
+  americaModeSquaresSold: number;
+  totalCollectedCents: number;
+  prizePotCents: number;
+  organizerNetCents: number;
+}
+
+export interface PublicBoardResponse {
+  config: BoardConfig;
+  stats: BoardStats;
+  squares: SquareCell[];
+  quarters: QuarterResult[];
+  topSupporters: TopSupporter[];
+}
+
+export interface SupporterRecord {
+  id: number;
+  name: string;
+  contact: string;
+  createdAt: string;
+  totalSquares: number;
+  totalDonatedCents: number;
+}
+
+export interface TransactionRecord {
+  id: number;
+  supporterId: number;
+  supporterName: string;
+  supporterContact: string;
+  purchaseMode: PurchaseMode;
+  squareCount: number;
+  amountPaidCents: number;
+  potCents: number;
+  organizerCents: number;
+  paymentMethod: string;
+  notes: string;
+  createdAt: string;
+  assignedSquares: { rowIndex: number; colIndex: number }[];
+}
+
+export interface PasskeyRecord {
+  id: string;
+  label: string;
+  createdAt: string;
+  lastUsedAt: string | null;
+}
+
+export interface AdminOverviewResponse extends PublicBoardResponse {
+  supporters: SupporterRecord[];
+  transactions: TransactionRecord[];
+  passkeys: PasskeyRecord[];
+}
+
+export interface AuthStatusResponse {
+  hasPasskeys: boolean;
+  authenticated: boolean;
+  passkeyLabel: string | null;
+}
