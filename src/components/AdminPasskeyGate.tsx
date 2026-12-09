@@ -1,16 +1,32 @@
 import { useEffect, useState } from 'react';
 import { startAuthentication, startRegistration } from '@simplewebauthn/browser';
-import type { AuthStatusResponse } from '../shared/types.ts';
+import type { AuthStatusResponse, InviteStatusResponse } from '../shared/types.ts';
 import { BobcatsCrest } from './BobcatsCrest.tsx';
-import { ArrowLeft, Check, Copy, ExternalLink, Fingerprint, KeyRound, ShieldAlert } from 'lucide-react';
+import {
+  ArrowLeft,
+  Check,
+  Copy,
+  ExternalLink,
+  Fingerprint,
+  KeyRound,
+  ShieldAlert,
+} from 'lucide-react';
 
 interface AdminPasskeyGateProps {
-  onAuthenticated: (token: string, passkeyLabel: string) => void;
+  initialInviteToken: string | null;
+  onClearInviteToken: () => void;
+  onAuthenticated: (passkeyLabel: string) => void;
   onNavigateHome: () => void;
 }
 
-export function AdminPasskeyGate({ onAuthenticated, onNavigateHome }: AdminPasskeyGateProps) {
+export function AdminPasskeyGate({
+  initialInviteToken,
+  onClearInviteToken,
+  onAuthenticated,
+  onNavigateHome,
+}: AdminPasskeyGateProps) {
   const [status, setStatus] = useState<AuthStatusResponse | null>(null);
+  const [inviteInfo, setInviteInfo] = useState<InviteStatusResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [deviceLabel, setDeviceLabel] = useState('');
@@ -23,24 +39,53 @@ export function AdminPasskeyGate({ onAuthenticated, onNavigateHome }: AdminPassk
 
   useEffect(() => {
     let active = true;
-    fetch('/api/auth/status')
-      .then((res) => res.json() as Promise<AuthStatusResponse>)
-      .then((data) => {
-        if (active) {
-          setStatus(data);
+
+    async function loadGateState() {
+      setLoading(true);
+      setError(null);
+      try {
+        if (initialInviteToken) {
+          const invRes = await fetch('/api/auth/passkey/invite-status', {
+            method: 'POST',
+            credentials: 'include',
+            headers: {
+              'Content-Type': 'application/json',
+              'X-Requested-With': 'BobcatsAdmin',
+            },
+            body: JSON.stringify({ inviteToken: initialInviteToken }),
+          });
+          const invData = (await invRes.json()) as InviteStatusResponse;
+          if (!active) return;
+          setInviteInfo(invData);
+          if (!invData.valid) {
+            setError(invData.error || 'This passkey invite link is no longer valid.');
+          }
           setLoading(false);
+          return;
         }
-      })
-      .catch(() => {
+
+        const res = await fetch('/api/auth/status', { credentials: 'include' });
+        const data = (await res.json()) as AuthStatusResponse;
+        if (!active) return;
+        if (data.authenticated) {
+          onAuthenticated(data.passkeyLabel || 'Organizer');
+          return;
+        }
+        setStatus(data);
+      } catch {
         if (active) {
           setError('Could not check passkey authentication status.');
-          setLoading(false);
         }
-      });
+      } finally {
+        if (active) setLoading(false);
+      }
+    }
+
+    void loadGateState();
     return () => {
       active = false;
     };
-  }, []);
+  }, [initialInviteToken, onAuthenticated]);
 
   function describeWebAuthnError(err: unknown): string {
     if (err instanceof Error) {
@@ -56,11 +101,60 @@ export function AdminPasskeyGate({ onAuthenticated, onNavigateHome }: AdminPassk
           setIframeBlocked(true);
           return 'Your browser blocked passkeys inside this embedded preview frame. Open /admin directly in a full browser tab to use Face ID, Touch ID, or your device passkey.';
         }
-        return 'Passkey prompt was canceled or timed out. Click the button again to retry.';
+        return 'Passkey prompt was canceled or timed out. Tap the button again to retry.';
       }
       return msg;
     }
     return 'Passkey authentication failed.';
+  }
+
+  async function handleAcceptInvite() {
+    if (!initialInviteToken) return;
+    setBusy(true);
+    setError(null);
+    setIframeBlocked(false);
+
+    try {
+      const optRes = await fetch('/api/auth/passkey/register-options', {
+        method: 'POST',
+        credentials: 'include',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Requested-With': 'BobcatsAdmin',
+        },
+        body: JSON.stringify({ inviteToken: initialInviteToken }),
+      });
+      const optData = await optRes.json();
+      if (!optRes.ok) {
+        throw new Error(optData.error || 'Could not start passkey setup.');
+      }
+
+      const attestation = await startRegistration({ optionsJSON: optData.options });
+
+      const verifyRes = await fetch('/api/auth/passkey/register-verify', {
+        method: 'POST',
+        credentials: 'include',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Requested-With': 'BobcatsAdmin',
+        },
+        body: JSON.stringify({
+          challengeId: optData.challengeId,
+          response: attestation,
+        }),
+      });
+      const verifyData = await verifyRes.json();
+      if (!verifyRes.ok || !verifyData.verified) {
+        throw new Error(verifyData.error || 'Passkey setup failed.');
+      }
+
+      onClearInviteToken();
+      onAuthenticated(verifyData.label || inviteInfo?.label || 'Organizer');
+    } catch (err) {
+      setError(describeWebAuthnError(err));
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function handleRegisterFirstPasskey(e: React.FormEvent) {
@@ -72,7 +166,11 @@ export function AdminPasskeyGate({ onAuthenticated, onNavigateHome }: AdminPassk
     try {
       const optRes = await fetch('/api/auth/passkey/register-options', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Requested-With': 'BobcatsAdmin',
+        },
         body: JSON.stringify({ label: deviceLabel.trim() || 'Organizer Device' }),
       });
       const optData = await optRes.json();
@@ -84,18 +182,22 @@ export function AdminPasskeyGate({ onAuthenticated, onNavigateHome }: AdminPassk
 
       const verifyRes = await fetch('/api/auth/passkey/register-verify', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Requested-With': 'BobcatsAdmin',
+        },
         body: JSON.stringify({
           challengeId: optData.challengeId,
           response: attestation,
         }),
       });
       const verifyData = await verifyRes.json();
-      if (!verifyRes.ok || !verifyData.token) {
+      if (!verifyRes.ok || !verifyData.verified) {
         throw new Error(verifyData.error || 'Passkey verification failed.');
       }
 
-      onAuthenticated(verifyData.token, verifyData.label || 'Organizer Device');
+      onAuthenticated(verifyData.label || 'Organizer Device');
     } catch (err) {
       setError(describeWebAuthnError(err));
     } finally {
@@ -111,7 +213,11 @@ export function AdminPasskeyGate({ onAuthenticated, onNavigateHome }: AdminPassk
     try {
       const optRes = await fetch('/api/auth/passkey/login-options', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Requested-With': 'BobcatsAdmin',
+        },
       });
       const optData = await optRes.json();
       if (!optRes.ok) {
@@ -122,18 +228,22 @@ export function AdminPasskeyGate({ onAuthenticated, onNavigateHome }: AdminPassk
 
       const verifyRes = await fetch('/api/auth/passkey/login-verify', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Requested-With': 'BobcatsAdmin',
+        },
         body: JSON.stringify({
           challengeId: optData.challengeId,
           response: assertion,
         }),
       });
       const verifyData = await verifyRes.json();
-      if (!verifyRes.ok || !verifyData.token) {
+      if (!verifyRes.ok || !verifyData.verified) {
         throw new Error(verifyData.error || 'Passkey sign-in failed.');
       }
 
-      onAuthenticated(verifyData.token, verifyData.passkeyLabel || 'Organizer');
+      onAuthenticated(verifyData.passkeyLabel || 'Organizer');
     } catch (err) {
       setError(describeWebAuthnError(err));
     } finally {
@@ -150,6 +260,8 @@ export function AdminPasskeyGate({ onAuthenticated, onNavigateHome }: AdminPassk
       // ignore clipboard unavailability
     }
   }
+
+  const isInviteFlow = Boolean(initialInviteToken);
 
   return (
     <div className="min-h-screen bg-chalk flex flex-col justify-between px-4 py-8">
@@ -169,7 +281,9 @@ export function AdminPasskeyGate({ onAuthenticated, onNavigateHome }: AdminPassk
             <div>
               <p className="text-xs font-medium text-field-800">Bobcats Organizer Console</p>
               <h1 className="font-display text-3xl font-bold text-ink tracking-tight">
-                Admin Passkey Login
+                {isInviteFlow && inviteInfo?.valid && inviteInfo.label
+                  ? `Welcome, ${inviteInfo.label}`
+                  : 'Admin Passkey Login'}
               </h1>
             </div>
           </div>
@@ -179,10 +293,42 @@ export function AdminPasskeyGate({ onAuthenticated, onNavigateHome }: AdminPassk
               <div className="h-4 bg-chalk rounded w-3/4 animate-pulse" />
               <div className="h-12 bg-chalk rounded-lg animate-pulse" />
             </div>
+          ) : isInviteFlow ? (
+            inviteInfo?.valid ? (
+              <div className="mt-6 space-y-5">
+                <p className="text-sm text-ink-muted leading-relaxed">
+                  You&apos;ve been invited to help manage the Bobcats Super Bowl Squares board. Tap the button below once to save your passkey on this device and go straight to the admin panel.
+                </p>
+
+                <button
+                  type="button"
+                  onClick={() => void handleAcceptInvite()}
+                  disabled={busy}
+                  className="w-full min-h-[52px] px-4 py-3 rounded-lg bg-field-800 text-white text-base font-semibold hover:bg-field-700 disabled:opacity-60 transition-colors inline-flex items-center justify-center gap-2.5 cursor-pointer"
+                >
+                  <Fingerprint className="w-5 h-5" aria-hidden="true" />
+                  <span>{busy ? 'Follow Your Device Prompt…' : 'Create My Passkey'}</span>
+                </button>
+
+                <p className="text-xs text-ink-muted text-center">
+                  Uses your phone or computer&apos;s built-in Face ID, Touch ID, or screen lock—no password to remember.
+                </p>
+              </div>
+            ) : (
+              <div className="mt-6 space-y-4">
+                <button
+                  type="button"
+                  onClick={onClearInviteToken}
+                  className="w-full min-h-[46px] px-4 py-2.5 rounded-lg bg-field-800 text-white text-sm font-semibold hover:bg-field-700 transition-colors cursor-pointer"
+                >
+                  Go to Passkey Sign-In
+                </button>
+              </div>
+            )
           ) : status && !status.hasPasskeys ? (
             <form onSubmit={handleRegisterFirstPasskey} className="mt-6 space-y-5">
               <div className="rounded-xl bg-field-50 border border-field-800/15 p-4 text-xs sm:text-sm text-field-900 leading-relaxed">
-                <strong>First-Time Organizer Setup:</strong> No passkeys are registered yet. Register your device passkey (Face ID, Touch ID, Windows Hello, or hardware key) to claim admin access. Once saved, open setup locks automatically and you can add co-organizer passkeys from inside the panel.
+                <strong>First-Time Organizer Setup:</strong> No passkeys are registered yet. Register your device passkey to claim admin access. Afterward, you can generate a 1-tap invite link inside the panel for Doug.
               </div>
 
               <div>
@@ -190,14 +336,14 @@ export function AdminPasskeyGate({ onAuthenticated, onNavigateHome }: AdminPassk
                   htmlFor="device-label"
                   className="block text-sm font-semibold text-ink mb-1.5"
                 >
-                  Organizer / Device Label
+                  Your Passkey Name
                 </label>
                 <input
                   id="device-label"
                   type="text"
                   value={deviceLabel}
                   onChange={(e) => setDeviceLabel(e.target.value)}
-                  placeholder="e.g. Josh's iPhone or Doug's MacBook"
+                  placeholder="e.g. Josh Lindsay"
                   maxLength={60}
                   className="w-full h-11 px-3.5 rounded-lg border border-hairline bg-white text-sm text-ink placeholder:text-ink-muted/65 focus:border-field-800 focus:outline-none"
                 />
@@ -215,7 +361,7 @@ export function AdminPasskeyGate({ onAuthenticated, onNavigateHome }: AdminPassk
           ) : (
             <div className="mt-6 space-y-5">
               <p className="text-sm text-ink-muted leading-relaxed">
-                Verify with a registered organizer passkey (Touch ID, Face ID, or security key) to record square purchases, lock board numbers, and update quarterly scores.
+                Sign in once with your passkey—your browser will stay logged in for 30 days so you don&apos;t have to verify every visit.
               </p>
 
               <button

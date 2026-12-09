@@ -29,12 +29,16 @@ const PORT = Number(process.env.PORT) || 3000;
 interface PendingChallenge {
   challenge: string;
   label?: string;
+  inviteTokenHash?: string;
   expiresAt: number;
 }
 
 const pendingChallenges = new Map<string, PendingChallenge>();
 const CHALLENGE_TTL_MS = 5 * 60 * 1000;
-const SESSION_TTL_HOURS = 24;
+const SESSION_COOKIE_NAME = 'bobcats_admin_session';
+const SESSION_TTL_DAYS = 30;
+const SESSION_MAX_AGE_SECONDS = SESSION_TTL_DAYS * 24 * 60 * 60;
+const INVITE_TTL_DAYS = 7;
 
 function cleanupExpiredChallenges(): void {
   const now = Date.now();
@@ -45,9 +49,16 @@ function cleanupExpiredChallenges(): void {
   }
 }
 
-function getWebAuthnOriginAndRpId(req: express.Request): { rpID: string; expectedOrigin: string } {
+function getExpectedHost(req: express.Request): string {
   const forwardedHost = req.headers['x-forwarded-host'];
-  const rawHost = Array.isArray(forwardedHost) ? forwardedHost[0] : forwardedHost || req.headers.host || 'localhost:3000';
+  const rawHost = Array.isArray(forwardedHost)
+    ? forwardedHost[0]
+    : forwardedHost || req.headers.host || 'localhost:3000';
+  return rawHost.split(',')[0].trim();
+}
+
+function getWebAuthnOriginAndRpId(req: express.Request): { rpID: string; expectedOrigin: string } {
+  const rawHost = getExpectedHost(req);
   const hostNoPort = rawHost.split(':')[0].trim().toLowerCase();
 
   const forwardedProto = req.headers['x-forwarded-proto'];
@@ -76,18 +87,85 @@ function getWebAuthnOriginAndRpId(req: express.Request): { rpID: string; expecte
   };
 }
 
+function parseCookies(cookieHeader: string | undefined): Record<string, string> {
+  if (!cookieHeader) return {};
+  const result: Record<string, string> = {};
+  for (const part of cookieHeader.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx <= 0) continue;
+    const key = part.slice(0, idx).trim();
+    const val = part.slice(idx + 1).trim();
+    if (key) {
+      try {
+        result[key] = decodeURIComponent(val);
+      } catch {
+        result[key] = val;
+      }
+    }
+  }
+  return result;
+}
+
+function setAdminSessionCookie(res: express.Response, rawToken: string): void {
+  res.setHeader(
+    'Set-Cookie',
+    `${SESSION_COOKIE_NAME}=${encodeURIComponent(rawToken)}; Path=/; HttpOnly; Secure; SameSite=None; Partitioned; Max-Age=${SESSION_MAX_AGE_SECONDS}`
+  );
+}
+
+function clearAdminSessionCookie(res: express.Response): void {
+  res.setHeader(
+    'Set-Cookie',
+    `${SESSION_COOKIE_NAME}=; Path=/; HttpOnly; Secure; SameSite=None; Partitioned; Max-Age=0`
+  );
+}
+
+function passesCsrfCheck(req: express.Request): boolean {
+  const method = req.method.toUpperCase();
+  if (method === 'GET' || method === 'HEAD' || method === 'OPTIONS') {
+    return true;
+  }
+  if (req.headers['x-requested-with']) {
+    return true;
+  }
+  const origin = req.headers.origin;
+  if (typeof origin === 'string') {
+    try {
+      const parsedOrigin = new URL(origin);
+      const expectedHost = getExpectedHost(req).toLowerCase();
+      if (
+        parsedOrigin.host.toLowerCase() === expectedHost ||
+        parsedOrigin.hostname.toLowerCase() === expectedHost.split(':')[0]
+      ) {
+        return true;
+      }
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
 interface AuthenticatedSession {
   passkeyId: string;
   passkeyLabel: string;
   tokenHash: string;
+  viaCookie: boolean;
 }
 
 function getSessionFromRequest(req: express.Request): AuthenticatedSession | null {
-  const authHeader = req.headers.authorization;
-  if (!authHeader || !authHeader.startsWith('Bearer ')) {
-    return null;
+  const cookies = parseCookies(req.headers.cookie);
+  let rawToken = cookies[SESSION_COOKIE_NAME] || '';
+  let viaCookie = rawToken.length >= 32;
+
+  if (!viaCookie) {
+    const authHeader = req.headers.authorization;
+    if (authHeader && authHeader.startsWith('Bearer ')) {
+      rawToken = authHeader.slice('Bearer '.length).trim();
+      viaCookie = false;
+    }
   }
-  const rawToken = authHeader.slice('Bearer '.length).trim();
+
   if (!rawToken || rawToken.length < 32) {
     return null;
   }
@@ -106,6 +184,7 @@ function getSessionFromRequest(req: express.Request): AuthenticatedSession | nul
     tokenHash: row.token_hash,
     passkeyId: row.passkey_id,
     passkeyLabel: row.passkey_label,
+    viaCookie,
   };
 }
 
@@ -119,6 +198,10 @@ function requireAdmin(
     res.status(401).json({ error: 'Organizer passkey authentication required.' });
     return;
   }
+  if (session.viaCookie && !passesCsrfCheck(req)) {
+    res.status(403).json({ error: 'Cross-site request blocked.' });
+    return;
+  }
   res.locals.adminSession = session;
   next();
 }
@@ -130,7 +213,7 @@ function issueAdminSession(passkeyId: string, passkeyLabel: string): string {
   db.prepare(`
     INSERT INTO admin_sessions (token_hash, passkey_id, passkey_label, expires_at)
     VALUES (?, ?, ?, datetime('now', ?))
-  `).run(tokenHash, passkeyId, passkeyLabel, `+${SESSION_TTL_HOURS} hours`);
+  `).run(tokenHash, passkeyId, passkeyLabel, `+${SESSION_TTL_DAYS} days`);
   return rawToken;
 }
 
@@ -175,6 +258,59 @@ async function startServer(): Promise<void> {
     });
   });
 
+  app.post('/api/auth/passkey/invite-status', (req, res) => {
+    const inviteToken = typeof req.body?.inviteToken === 'string' ? req.body.inviteToken.trim() : '';
+    if (!inviteToken || inviteToken.length < 32) {
+      res.status(400).json({ valid: false, label: null, error: 'Invalid passkey invite link.' });
+      return;
+    }
+
+    const tokenHash = hashToken(inviteToken);
+    const invite = db
+      .prepare(`
+        SELECT label, used_at, expires_at
+        FROM passkey_invites
+        WHERE token_hash = ?
+      `)
+      .get(tokenHash) as { label: string; used_at: string | null; expires_at: string } | undefined;
+
+    if (!invite) {
+      res.status(404).json({
+        valid: false,
+        label: null,
+        error: 'This invite link was not found or has been revoked.',
+      });
+      return;
+    }
+    if (invite.used_at) {
+      res.status(410).json({
+        valid: false,
+        label: null,
+        error: 'This invite link has already been used. Sign in with your passkey instead.',
+      });
+      return;
+    }
+
+    const activeInvite = db
+      .prepare(`
+        SELECT label
+        FROM passkey_invites
+        WHERE token_hash = ? AND used_at IS NULL AND expires_at > datetime('now')
+      `)
+      .get(tokenHash) as { label: string } | undefined;
+
+    if (!activeInvite) {
+      res.status(410).json({
+        valid: false,
+        label: null,
+        error: 'This invite link has expired. Ask an organizer for a fresh link.',
+      });
+      return;
+    }
+
+    res.json({ valid: true, label: activeInvite.label });
+  });
+
   app.post('/api/auth/passkey/register-options', async (req, res) => {
     try {
       cleanupExpiredChallenges();
@@ -182,19 +318,49 @@ async function startServer(): Promise<void> {
         .prepare('SELECT id, transports_json FROM admin_passkeys')
         .all() as Array<{ id: string; transports_json: string }>;
 
-      // Once at least one passkey exists, only an authenticated organizer may register additional passkeys.
-      if (existingPasskeys.length > 0) {
-        const session = getSessionFromRequest(req);
-        if (!session) {
+      const inviteToken =
+        typeof req.body?.inviteToken === 'string' ? req.body.inviteToken.trim() : '';
+      let label: string;
+      let inviteTokenHash: string | undefined;
+
+      if (inviteToken) {
+        const candidateHash = hashToken(inviteToken);
+        const invite = db
+          .prepare(`
+            SELECT label
+            FROM passkey_invites
+            WHERE token_hash = ? AND used_at IS NULL AND expires_at > datetime('now')
+          `)
+          .get(candidateHash) as { label: string } | undefined;
+
+        if (!invite) {
           res.status(403).json({
-            error: 'Admin passkey already configured. Sign in with an existing passkey to add another device.',
+            error: 'This passkey invite link is invalid, already used, or expired.',
           });
           return;
         }
+        label = invite.label;
+        inviteTokenHash = candidateHash;
+      } else {
+        // Without a valid invite link, only first-run bootstrap or an authenticated admin may register.
+        if (existingPasskeys.length > 0) {
+          const session = getSessionFromRequest(req);
+          if (!session) {
+            res.status(403).json({
+              error:
+                'Admin passkey already configured. Use an organizer invite link or sign in first.',
+            });
+            return;
+          }
+          if (session.viaCookie && !passesCsrfCheck(req)) {
+            res.status(403).json({ error: 'Cross-site request blocked.' });
+            return;
+          }
+        }
+        const rawLabel = typeof req.body?.label === 'string' ? req.body.label.trim() : '';
+        label = rawLabel.slice(0, 60) || `Organizer Passkey #${existingPasskeys.length + 1}`;
       }
 
-      const rawLabel = typeof req.body?.label === 'string' ? req.body.label.trim() : '';
-      const label = rawLabel.slice(0, 60) || `Organizer Passkey #${existingPasskeys.length + 1}`;
       const { rpID } = getWebAuthnOriginAndRpId(req);
 
       const options = await generateRegistrationOptions({
@@ -217,6 +383,7 @@ async function startServer(): Promise<void> {
       pendingChallenges.set(challengeId, {
         challenge: options.challenge,
         label,
+        inviteTokenHash,
         expiresAt: Date.now() + CHALLENGE_TTL_MS,
       });
 
@@ -247,9 +414,19 @@ async function startServer(): Promise<void> {
 
       const existingCount = (db.prepare('SELECT COUNT(*) as cnt FROM admin_passkeys').get() as { cnt: number }).cnt;
       const session = getSessionFromRequest(req);
-      if (existingCount > 0 && !session) {
-        res.status(403).json({ error: 'Sign in with an existing passkey to register another device.' });
-        return;
+      const usingInvite = Boolean(pending.inviteTokenHash);
+
+      if (!usingInvite && existingCount > 0) {
+        if (!session) {
+          res.status(403).json({
+            error: 'Use an organizer invite link or sign in with an existing passkey.',
+          });
+          return;
+        }
+        if (session.viaCookie && !passesCsrfCheck(req)) {
+          res.status(403).json({ error: 'Cross-site request blocked.' });
+          return;
+        }
       }
 
       const { rpID, expectedOrigin } = getWebAuthnOriginAndRpId(req);
@@ -271,11 +448,24 @@ async function startServer(): Promise<void> {
       const transportsJson = JSON.stringify(credential.transports ?? []);
       const label = pending.label || 'Organizer Passkey';
 
-      // Atomic check + insert to prevent TOCTOU race on first-run registration
+      // Atomic check + invite consumption + insert
       const savePasskey = db.transaction(() => {
-        const countNow = (db.prepare('SELECT COUNT(*) as cnt FROM admin_passkeys').get() as { cnt: number }).cnt;
-        if (countNow > 0 && !session) {
-          throw new Error('ALREADY_CLAIMED');
+        if (pending.inviteTokenHash) {
+          const consumed = db
+            .prepare(`
+              UPDATE passkey_invites
+              SET used_at = datetime('now')
+              WHERE token_hash = ? AND used_at IS NULL AND expires_at > datetime('now')
+            `)
+            .run(pending.inviteTokenHash);
+          if (consumed.changes !== 1) {
+            throw new Error('INVITE_CONSUMED');
+          }
+        } else {
+          const countNow = (db.prepare('SELECT COUNT(*) as cnt FROM admin_passkeys').get() as { cnt: number }).cnt;
+          if (countNow > 0 && !session) {
+            throw new Error('ALREADY_CLAIMED');
+          }
         }
         db.prepare(`
           INSERT INTO admin_passkeys (id, label, public_key, counter, transports_json, last_used_at)
@@ -290,14 +480,21 @@ async function startServer(): Promise<void> {
           res.status(403).json({ error: 'An admin passkey was already registered.' });
           return;
         }
+        if (txErr instanceof Error && txErr.message === 'INVITE_CONSUMED') {
+          res.status(410).json({ error: 'This invite link has already been used or expired.' });
+          return;
+        }
         throw txErr;
       }
 
-      const token = session ? undefined : issueAdminSession(credential.id, label);
+      if (!session || usingInvite) {
+        const rawToken = issueAdminSession(credential.id, label);
+        setAdminSessionCookie(res, rawToken);
+      }
+
       res.status(201).json({
         verified: true,
         label,
-        ...(token ? { token } : {}),
       });
     } catch (err) {
       console.error('register-verify error:', err);
@@ -395,10 +592,11 @@ async function startServer(): Promise<void> {
         WHERE id = ?
       `).run(verification.authenticationInfo.newCounter, stored.id);
 
-      const token = issueAdminSession(stored.id, stored.label);
+      const rawToken = issueAdminSession(stored.id, stored.label);
+      setAdminSessionCookie(res, rawToken);
+
       res.json({
         verified: true,
-        token,
         passkeyLabel: stored.label,
       });
     } catch (err) {
@@ -409,9 +607,14 @@ async function startServer(): Promise<void> {
 
   app.post('/api/auth/logout', (req, res) => {
     const session = getSessionFromRequest(req);
+    if (session?.viaCookie && !passesCsrfCheck(req)) {
+      res.status(403).json({ error: 'Cross-site request blocked.' });
+      return;
+    }
     if (session) {
       db.prepare('DELETE FROM admin_sessions WHERE token_hash = ?').run(session.tokenHash);
     }
+    clearAdminSessionCookie(res);
     res.json({ ok: true });
   });
 
@@ -762,6 +965,54 @@ async function startServer(): Promise<void> {
     } catch (err) {
       console.error('PUT /api/admin/settings error:', err);
       res.status(500).json({ error: 'Failed to save fundraiser settings.' });
+    }
+  });
+
+  app.post('/api/admin/passkeys/invites', requireAdmin, (req, res) => {
+    try {
+      const rawLabel = typeof req.body?.label === 'string' ? req.body.label.trim() : '';
+      if (!rawLabel) {
+        res.status(400).json({ error: 'Enter a name for the passkey (for example, "Doug Smith").' });
+        return;
+      }
+      const label = rawLabel.slice(0, 60);
+      const inviteId = crypto.randomBytes(8).toString('hex');
+      const rawInviteToken = crypto.randomBytes(24).toString('hex');
+      const tokenHash = hashToken(rawInviteToken);
+
+      db.prepare("DELETE FROM passkey_invites WHERE expires_at <= datetime('now')").run();
+      db.prepare(`
+        INSERT INTO passkey_invites (id, token_hash, label, expires_at)
+        VALUES (?, ?, ?, datetime('now', ?))
+      `).run(inviteId, tokenHash, label, `+${INVITE_TTL_DAYS} days`);
+
+      const { expectedOrigin } = getWebAuthnOriginAndRpId(req);
+      const inviteUrl = `${expectedOrigin}/admin?invite=${rawInviteToken}`;
+
+      res.status(201).json({
+        inviteId,
+        label,
+        inviteUrl,
+        overview: getAdminOverview(),
+      });
+    } catch (err) {
+      console.error('POST /api/admin/passkeys/invites error:', err);
+      res.status(500).json({ error: 'Failed to create passkey invite link.' });
+    }
+  });
+
+  app.delete('/api/admin/passkeys/invites/:id', requireAdmin, (req, res) => {
+    try {
+      const targetId = req.params.id;
+      const result = db.prepare('DELETE FROM passkey_invites WHERE id = ?').run(targetId);
+      if (result.changes === 0) {
+        res.status(404).json({ error: 'Invite link not found.' });
+        return;
+      }
+      res.json({ overview: getAdminOverview() });
+    } catch (err) {
+      console.error('DELETE /api/admin/passkeys/invites error:', err);
+      res.status(500).json({ error: 'Failed to revoke invite link.' });
     }
   });
 

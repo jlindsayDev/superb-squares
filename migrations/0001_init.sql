@@ -91,11 +91,21 @@ CREATE TABLE IF NOT EXISTS webauthn_challenges (
   expires_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS passkey_invites (
+  id TEXT PRIMARY KEY,
+  token_hash TEXT UNIQUE NOT NULL,
+  label TEXT NOT NULL,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  expires_at TEXT NOT NULL,
+  used_at TEXT
+);
+
 CREATE INDEX IF NOT EXISTS idx_squares_supporter ON squares(supporter_id);
 CREATE INDEX IF NOT EXISTS idx_squares_transaction ON squares(transaction_id);
 CREATE INDEX IF NOT EXISTS idx_transactions_supporter ON transactions(supporter_id);
 CREATE INDEX IF NOT EXISTS idx_admin_sessions_expires ON admin_sessions(expires_at);
 CREATE INDEX IF NOT EXISTS idx_webauthn_challenges_expires ON webauthn_challenges(expires_at);
+CREATE INDEX IF NOT EXISTS idx_passkey_invites_expires ON passkey_invites(expires_at);
 
 INSERT OR IGNORE INTO board_config (id) VALUES (1);
 

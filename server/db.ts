@@ -571,11 +571,33 @@ export function getAdminOverview(): AdminOverviewResponse {
     lastUsedAt: p.last_used_at,
   }));
 
+  const rawInvites = db
+    .prepare(`
+      SELECT id, label, created_at, expires_at
+      FROM passkey_invites
+      WHERE used_at IS NULL AND expires_at > datetime('now')
+      ORDER BY created_at DESC
+    `)
+    .all() as Array<{
+      id: string;
+      label: string;
+      created_at: string;
+      expires_at: string;
+    }>;
+
+  const invites = rawInvites.map((inv) => ({
+    id: inv.id,
+    label: inv.label,
+    createdAt: inv.created_at,
+    expiresAt: inv.expires_at,
+  }));
+
   return {
     ...board,
     supporters,
     transactions,
     passkeys,
+    invites,
   };
 }
 

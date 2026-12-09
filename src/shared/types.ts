@@ -111,10 +111,24 @@ export interface PasskeyRecord {
   lastUsedAt: string | null;
 }
 
+export interface PasskeyInviteRecord {
+  id: string;
+  label: string;
+  createdAt: string;
+  expiresAt: string;
+}
+
+export interface InviteStatusResponse {
+  valid: boolean;
+  label: string | null;
+  error?: string;
+}
+
 export interface AdminOverviewResponse extends PublicBoardResponse {
   supporters: SupporterRecord[];
   transactions: TransactionRecord[];
   passkeys: PasskeyRecord[];
+  invites: PasskeyInviteRecord[];
 }
 
 export interface AuthStatusResponse {

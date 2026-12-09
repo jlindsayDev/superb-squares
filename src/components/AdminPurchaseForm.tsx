@@ -5,11 +5,10 @@ import { Check, Star } from 'lucide-react';
 
 interface AdminPurchaseFormProps {
   overview: AdminOverviewResponse;
-  token: string;
   onSuccess: (updated: AdminOverviewResponse, message: string) => void;
 }
 
-export function AdminPurchaseForm({ overview, token, onSuccess }: AdminPurchaseFormProps) {
+export function AdminPurchaseForm({ overview, onSuccess }: AdminPurchaseFormProps) {
   const { config, stats, supporters, squares } = overview;
 
   const [supporterType, setSupporterType] = useState<'new' | 'returning'>('new');
@@ -122,9 +121,10 @@ export function AdminPurchaseForm({ overview, token, onSuccess }: AdminPurchaseF
 
       const res = await fetch('/api/admin/purchases', {
         method: 'POST',
+        credentials: 'include',
         headers: {
           'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
+          'X-Requested-With': 'BobcatsAdmin',
         },
         body: JSON.stringify(payload),
       });

@@ -61,16 +61,72 @@ const QUARTER_LABELS: Record<QuarterKey, string> = {
   Q4: 'Final Score',
 };
 
-const SESSION_TTL_HOURS = 24;
+const SESSION_COOKIE_NAME = 'bobcats_admin_session';
+const SESSION_TTL_DAYS = 30;
+const SESSION_MAX_AGE_SECONDS = SESSION_TTL_DAYS * 24 * 60 * 60;
 const CHALLENGE_TTL_MINUTES = 5;
+const INVITE_TTL_DAYS = 7;
 
 let schemaInitialized = false;
 
-function json(data: unknown, status = 200): Response {
+function json(data: unknown, status = 200, extraHeaders?: Record<string, string>): Response {
   return new Response(JSON.stringify(data), {
     status,
-    headers: { 'Content-Type': 'application/json; charset=utf-8' },
+    headers: {
+      'Content-Type': 'application/json; charset=utf-8',
+      ...extraHeaders,
+    },
   });
+}
+
+function buildSessionCookieHeader(rawToken: string): string {
+  return `${SESSION_COOKIE_NAME}=${encodeURIComponent(rawToken)}; Path=/; HttpOnly; Secure; SameSite=None; Partitioned; Max-Age=${SESSION_MAX_AGE_SECONDS}`;
+}
+
+function buildClearSessionCookieHeader(): string {
+  return `${SESSION_COOKIE_NAME}=; Path=/; HttpOnly; Secure; SameSite=None; Partitioned; Max-Age=0`;
+}
+
+function parseCookies(cookieHeader: string | null): Record<string, string> {
+  if (!cookieHeader) return {};
+  const result: Record<string, string> = {};
+  for (const part of cookieHeader.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx <= 0) continue;
+    const key = part.slice(0, idx).trim();
+    const val = part.slice(idx + 1).trim();
+    if (key) {
+      try {
+        result[key] = decodeURIComponent(val);
+      } catch {
+        result[key] = val;
+      }
+    }
+  }
+  return result;
+}
+
+function passesCsrfCheck(request: Request): boolean {
+  const method = request.method.toUpperCase();
+  if (method === 'GET' || method === 'HEAD' || method === 'OPTIONS') {
+    return true;
+  }
+  if (request.headers.get('x-requested-with')) {
+    return true;
+  }
+  const origin = request.headers.get('origin');
+  if (origin) {
+    try {
+      const parsedOrigin = new URL(origin);
+      const reqUrl = new URL(request.url);
+      if (parsedOrigin.host.toLowerCase() === reqUrl.host.toLowerCase()) {
+        return true;
+      }
+    } catch {
+      return false;
+    }
+  }
+  return false;
 }
 
 function randomHex(byteCount: number): string {
@@ -251,6 +307,16 @@ async function ensureDatabaseReady(db: D1Database): Promise<void> {
         challenge TEXT NOT NULL,
         label TEXT NOT NULL DEFAULT '',
         expires_at TEXT NOT NULL
+      )
+    `),
+    db.prepare(`
+      CREATE TABLE IF NOT EXISTS passkey_invites (
+        id TEXT PRIMARY KEY,
+        token_hash TEXT UNIQUE NOT NULL,
+        label TEXT NOT NULL,
+        created_at TEXT NOT NULL DEFAULT (datetime('now')),
+        expires_at TEXT NOT NULL,
+        used_at TEXT
       )
     `),
     db.prepare('INSERT OR IGNORE INTO board_config (id) VALUES (1)'),
@@ -489,7 +555,7 @@ async function getPublicBoard(db: D1Database): Promise<PublicBoardResponse> {
 }
 
 async function getAdminOverview(db: D1Database): Promise<AdminOverviewResponse> {
-  const [board, supportersRes, transactionsRes, assignedRes, passkeysRes] = await Promise.all([
+  const [board, supportersRes, transactionsRes, assignedRes, passkeysRes, invitesRes] = await Promise.all([
     getPublicBoard(db),
     db
       .prepare(`
@@ -555,6 +621,14 @@ async function getAdminOverview(db: D1Database): Promise<AdminOverviewResponse> 
     db
       .prepare('SELECT id, label, created_at, last_used_at FROM admin_passkeys ORDER BY created_at ASC')
       .all<{ id: string; label: string; created_at: string; last_used_at: string | null }>(),
+    db
+      .prepare(`
+        SELECT id, label, created_at, expires_at
+        FROM passkey_invites
+        WHERE used_at IS NULL AND expires_at > datetime('now')
+        ORDER BY created_at DESC
+      `)
+      .all<{ id: string; label: string; created_at: string; expires_at: string }>(),
   ]);
 
   const sqByTx = new Map<number, Array<{ rowIndex: number; colIndex: number }>>();
@@ -596,19 +670,36 @@ async function getAdminOverview(db: D1Database): Promise<AdminOverviewResponse> 
     lastUsedAt: p.last_used_at,
   }));
 
-  return { ...board, supporters, transactions, passkeys };
+  const invites = invitesRes.results.map((inv) => ({
+    id: inv.id,
+    label: inv.label,
+    createdAt: inv.created_at,
+    expiresAt: inv.expires_at,
+  }));
+
+  return { ...board, supporters, transactions, passkeys, invites };
 }
 
 interface AdminSession {
   tokenHash: string;
   passkeyId: string;
   passkeyLabel: string;
+  viaCookie: boolean;
 }
 
 async function getSessionFromRequest(db: D1Database, request: Request): Promise<AdminSession | null> {
-  const authHeader = request.headers.get('authorization');
-  if (!authHeader || !authHeader.startsWith('Bearer ')) return null;
-  const rawToken = authHeader.slice('Bearer '.length).trim();
+  const cookies = parseCookies(request.headers.get('cookie'));
+  let rawToken = cookies[SESSION_COOKIE_NAME] || '';
+  let viaCookie = rawToken.length >= 32;
+
+  if (!viaCookie) {
+    const authHeader = request.headers.get('authorization');
+    if (authHeader && authHeader.startsWith('Bearer ')) {
+      rawToken = authHeader.slice('Bearer '.length).trim();
+      viaCookie = false;
+    }
+  }
+
   if (!rawToken || rawToken.length < 32) return null;
 
   const tokenHash = await sha256Hex(rawToken);
@@ -626,6 +717,7 @@ async function getSessionFromRequest(db: D1Database, request: Request): Promise<
     tokenHash: row.token_hash,
     passkeyId: row.passkey_id,
     passkeyLabel: row.passkey_label,
+    viaCookie,
   };
 }
 
@@ -639,7 +731,7 @@ async function issueAdminSession(db: D1Database, passkeyId: string, passkeyLabel
         INSERT INTO admin_sessions (token_hash, passkey_id, passkey_label, expires_at)
         VALUES (?, ?, ?, datetime('now', ?))
       `)
-      .bind(tokenHash, passkeyId, passkeyLabel, `+${SESSION_TTL_HOURS} hours`),
+      .bind(tokenHash, passkeyId, passkeyLabel, `+${SESSION_TTL_DAYS} days`),
   ]);
   return rawToken;
 }
@@ -696,28 +788,109 @@ export default {
         });
       }
 
+      if (pathname === '/api/auth/passkey/invite-status' && method === 'POST') {
+        const body = await readJsonBody(request);
+        const inviteToken = typeof body.inviteToken === 'string' ? body.inviteToken.trim() : '';
+        if (!inviteToken || inviteToken.length < 32) {
+          return json({ valid: false, label: null, error: 'Invalid passkey invite link.' }, 400);
+        }
+
+        const tokenHash = await sha256Hex(inviteToken);
+        const invite = await db
+          .prepare('SELECT label, used_at FROM passkey_invites WHERE token_hash = ?')
+          .bind(tokenHash)
+          .first<{ label: string; used_at: string | null }>();
+
+        if (!invite) {
+          return json(
+            { valid: false, label: null, error: 'This invite link was not found or has been revoked.' },
+            404
+          );
+        }
+        if (invite.used_at) {
+          return json(
+            {
+              valid: false,
+              label: null,
+              error: 'This invite link has already been used. Sign in with your passkey instead.',
+            },
+            410
+          );
+        }
+
+        const activeInvite = await db
+          .prepare(`
+            SELECT label
+            FROM passkey_invites
+            WHERE token_hash = ? AND used_at IS NULL AND expires_at > datetime('now')
+          `)
+          .bind(tokenHash)
+          .first<{ label: string }>();
+
+        if (!activeInvite) {
+          return json(
+            {
+              valid: false,
+              label: null,
+              error: 'This invite link has expired. Ask an organizer for a fresh link.',
+            },
+            410
+          );
+        }
+
+        return json({ valid: true, label: activeInvite.label });
+      }
+
       if (pathname === '/api/auth/passkey/register-options' && method === 'POST') {
         const existingRes = await db
           .prepare('SELECT id, transports_json FROM admin_passkeys')
           .all<{ id: string; transports_json: string }>();
         const existingPasskeys = existingRes.results;
 
-        if (existingPasskeys.length > 0) {
-          const session = await getSessionFromRequest(db, request);
-          if (!session) {
+        const body = await readJsonBody(request);
+        const inviteToken = typeof body.inviteToken === 'string' ? body.inviteToken.trim() : '';
+        let label: string;
+        let inviteTokenHash: string | null = null;
+
+        if (inviteToken) {
+          const candidateHash = await sha256Hex(inviteToken);
+          const invite = await db
+            .prepare(`
+              SELECT label
+              FROM passkey_invites
+              WHERE token_hash = ? AND used_at IS NULL AND expires_at > datetime('now')
+            `)
+            .bind(candidateHash)
+            .first<{ label: string }>();
+
+          if (!invite) {
             return json(
-              {
-                error:
-                  'Admin passkey already configured. Sign in with an existing passkey to add another device.',
-              },
+              { error: 'This passkey invite link is invalid, already used, or expired.' },
               403
             );
           }
+          label = invite.label;
+          inviteTokenHash = candidateHash;
+        } else {
+          if (existingPasskeys.length > 0) {
+            const session = await getSessionFromRequest(db, request);
+            if (!session) {
+              return json(
+                {
+                  error:
+                    'Admin passkey already configured. Use an organizer invite link or sign in first.',
+                },
+                403
+              );
+            }
+            if (session.viaCookie && !passesCsrfCheck(request)) {
+              return json({ error: 'Cross-site request blocked.' }, 403);
+            }
+          }
+          const rawLabel = typeof body.label === 'string' ? body.label.trim() : '';
+          label = rawLabel.slice(0, 60) || `Organizer Passkey #${existingPasskeys.length + 1}`;
         }
 
-        const body = await readJsonBody(request);
-        const rawLabel = typeof body.label === 'string' ? body.label.trim() : '';
-        const label = rawLabel.slice(0, 60) || `Organizer Passkey #${existingPasskeys.length + 1}`;
         const { rpID } = getWebAuthnOriginAndRpId(request);
 
         const options = await generateRegistrationOptions({
@@ -736,6 +909,8 @@ export default {
           },
         });
 
+        // Store label + optional inviteTokenHash cleanly in existing label column as JSON envelope
+        const challengeMeta = JSON.stringify({ label, inviteTokenHash });
         const challengeId = randomHex(24);
         await db.batch([
           db.prepare("DELETE FROM webauthn_challenges WHERE expires_at <= datetime('now')"),
@@ -744,7 +919,7 @@ export default {
               INSERT INTO webauthn_challenges (id, challenge, label, expires_at)
               VALUES (?, ?, ?, datetime('now', ?))
             `)
-            .bind(challengeId, options.challenge, label, `+${CHALLENGE_TTL_MINUTES} minutes`),
+            .bind(challengeId, options.challenge, challengeMeta, `+${CHALLENGE_TTL_MINUTES} minutes`),
         ]);
 
         return json({ challengeId, options });
@@ -774,12 +949,36 @@ export default {
           return json({ error: 'Registration challenge expired. Please try again.' }, 400);
         }
 
+        let label = pending.label || 'Organizer Passkey';
+        let inviteTokenHash: string | null = null;
+        try {
+          const parsedMeta = JSON.parse(pending.label) as {
+            label?: string;
+            inviteTokenHash?: string | null;
+          };
+          if (parsedMeta && typeof parsedMeta === 'object' && typeof parsedMeta.label === 'string') {
+            label = parsedMeta.label;
+            inviteTokenHash = parsedMeta.inviteTokenHash ?? null;
+          }
+        } catch {
+          // Plain string label fallback
+        }
+
         const session = await getSessionFromRequest(db, request);
         const countRow = await db
           .prepare('SELECT COUNT(*) as cnt FROM admin_passkeys')
           .first<{ cnt: number }>();
-        if ((countRow?.cnt ?? 0) > 0 && !session) {
-          return json({ error: 'Sign in with an existing passkey to register another device.' }, 403);
+
+        if (!inviteTokenHash && (countRow?.cnt ?? 0) > 0) {
+          if (!session) {
+            return json(
+              { error: 'Use an organizer invite link or sign in with an existing passkey.' },
+              403
+            );
+          }
+          if (session.viaCookie && !passesCsrfCheck(request)) {
+            return json({ error: 'Cross-site request blocked.' }, 403);
+          }
         }
 
         const { rpID, expectedOrigin } = getWebAuthnOriginAndRpId(request);
@@ -798,9 +997,27 @@ export default {
         const { credential } = verification.registrationInfo;
         const publicKeyBase64 = uint8ToBase64(credential.publicKey);
         const transportsJson = JSON.stringify(credential.transports ?? []);
-        const label = pending.label || 'Organizer Passkey';
 
-        if (!session) {
+        if (inviteTokenHash) {
+          const consumed = await db
+            .prepare(`
+              UPDATE passkey_invites
+              SET used_at = datetime('now')
+              WHERE token_hash = ? AND used_at IS NULL AND expires_at > datetime('now')
+            `)
+            .bind(inviteTokenHash)
+            .run();
+          if ((consumed.meta.changes ?? 0) !== 1) {
+            return json({ error: 'This invite link has already been used or expired.' }, 410);
+          }
+          await db
+            .prepare(`
+              INSERT INTO admin_passkeys (id, label, public_key, counter, transports_json, last_used_at)
+              VALUES (?, ?, ?, ?, ?, datetime('now'))
+            `)
+            .bind(credential.id, label, publicKeyBase64, credential.counter, transportsJson)
+            .run();
+        } else if (!session) {
           // Atomic first-run guard: only inserts if zero passkeys exist at commit time
           const insertRes = await db
             .prepare(`
@@ -823,8 +1040,13 @@ export default {
             .run();
         }
 
-        const token = session ? undefined : await issueAdminSession(db, credential.id, label);
-        return json({ verified: true, label, ...(token ? { token } : {}) }, 201);
+        const headers: Record<string, string> = {};
+        if (!session || Boolean(inviteTokenHash)) {
+          const rawToken = await issueAdminSession(db, credential.id, label);
+          headers['Set-Cookie'] = buildSessionCookieHeader(rawToken);
+        }
+
+        return json({ verified: true, label }, 201, headers);
       }
 
       if (pathname === '/api/auth/passkey/login-options' && method === 'POST') {
@@ -927,16 +1149,23 @@ export default {
           .bind(verification.authenticationInfo.newCounter, stored.id)
           .run();
 
-        const token = await issueAdminSession(db, stored.id, stored.label);
-        return json({ verified: true, token, passkeyLabel: stored.label });
+        const rawToken = await issueAdminSession(db, stored.id, stored.label);
+        return json(
+          { verified: true, passkeyLabel: stored.label },
+          200,
+          { 'Set-Cookie': buildSessionCookieHeader(rawToken) }
+        );
       }
 
       if (pathname === '/api/auth/logout' && method === 'POST') {
         const session = await getSessionFromRequest(db, request);
+        if (session?.viaCookie && !passesCsrfCheck(request)) {
+          return json({ error: 'Cross-site request blocked.' }, 403);
+        }
         if (session) {
           await db.prepare('DELETE FROM admin_sessions WHERE token_hash = ?').bind(session.tokenHash).run();
         }
-        return json({ ok: true });
+        return json({ ok: true }, 200, { 'Set-Cookie': buildClearSessionCookieHeader() });
       }
 
       // =====================================================================
@@ -946,6 +1175,9 @@ export default {
         const session = await getSessionFromRequest(db, request);
         if (!session) {
           return json({ error: 'Organizer passkey authentication required.' }, 401);
+        }
+        if (session.viaCookie && !passesCsrfCheck(request)) {
+          return json({ error: 'Cross-site request blocked.' }, 403);
         }
 
         if (pathname === '/api/admin/overview' && method === 'GET') {
@@ -1275,6 +1507,58 @@ export default {
             )
             .run();
 
+          return json({ overview: await getAdminOverview(db) });
+        }
+
+        if (pathname === '/api/admin/passkeys/invites' && method === 'POST') {
+          const body = await readJsonBody(request);
+          const rawLabel = typeof body.label === 'string' ? body.label.trim() : '';
+          if (!rawLabel) {
+            return json(
+              { error: 'Enter a name for the passkey (for example, "Doug Smith").' },
+              400
+            );
+          }
+          const label = rawLabel.slice(0, 60);
+          const inviteId = randomHex(8);
+          const rawInviteToken = randomHex(24);
+          const tokenHash = await sha256Hex(rawInviteToken);
+
+          await db.batch([
+            db.prepare("DELETE FROM passkey_invites WHERE expires_at <= datetime('now')"),
+            db
+              .prepare(`
+                INSERT INTO passkey_invites (id, token_hash, label, expires_at)
+                VALUES (?, ?, ?, datetime('now', ?))
+              `)
+              .bind(inviteId, tokenHash, label, `+${INVITE_TTL_DAYS} days`),
+          ]);
+
+          const { expectedOrigin } = getWebAuthnOriginAndRpId(request);
+          const inviteUrl = `${expectedOrigin}/admin?invite=${rawInviteToken}`;
+
+          return json(
+            {
+              inviteId,
+              label,
+              inviteUrl,
+              overview: await getAdminOverview(db),
+            },
+            201
+          );
+        }
+
+        if (pathname.startsWith('/api/admin/passkeys/invites/') && method === 'DELETE') {
+          const targetId = decodeURIComponent(
+            pathname.slice('/api/admin/passkeys/invites/'.length)
+          );
+          const delRes = await db
+            .prepare('DELETE FROM passkey_invites WHERE id = ?')
+            .bind(targetId)
+            .run();
+          if ((delRes.meta.changes ?? 0) === 0) {
+            return json({ error: 'Invite link not found.' }, 404);
+          }
           return json({ overview: await getAdminOverview(db) });
         }
 

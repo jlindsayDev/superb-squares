@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { startRegistration } from '@simplewebauthn/browser';
 import type { AdminOverviewResponse, QuarterKey } from '../shared/types.ts';
 import {
   formatDollars,
@@ -11,8 +10,10 @@ import { AdminPasskeyGate } from './AdminPasskeyGate.tsx';
 import { AdminPurchaseForm } from './AdminPurchaseForm.tsx';
 import {
   ArrowLeft,
+  Check,
   CheckCircle2,
-  KeyRound,
+  Copy,
+  Link2,
   Lock,
   LogOut,
   RotateCcw,
@@ -27,9 +28,25 @@ interface AdminDashboardPageProps {
   onNavigateHome: () => void;
 }
 
+function readAndStripInviteParam(): string | null {
+  if (typeof window === 'undefined') return null;
+  const params = new URLSearchParams(window.location.search);
+  const invite = params.get('invite');
+  if (invite) {
+    // Strip the single-use invite token from the address bar immediately
+    window.history.replaceState({}, '', '/admin');
+    return invite.trim();
+  }
+  return null;
+}
+
+const CSRF_HEADERS = {
+  'X-Requested-With': 'BobcatsAdmin',
+};
+
 export function AdminDashboardPage({ onNavigateHome }: AdminDashboardPageProps) {
-  // Admin session token lives exclusively in React memory (never localStorage/sessionStorage)
-  const [token, setToken] = useState<string | null>(null);
+  const [inviteToken, setInviteToken] = useState<string | null>(() => readAndStripInviteParam());
+  const [authenticated, setAuthenticated] = useState(false);
   const [passkeyLabel, setPasskeyLabel] = useState<string>('');
   const [overview, setOverview] = useState<AdminOverviewResponse | null>(null);
   const [loading, setLoading] = useState(false);
@@ -72,9 +89,14 @@ export function AdminDashboardPage({ onNavigateHome }: AdminDashboardPageProps) 
   });
   const [savingSettings, setSavingSettings] = useState(false);
 
-  // Passkey registration state (adding co-organizer passkeys)
-  const [newPasskeyLabel, setNewPasskeyLabel] = useState('');
-  const [addingPasskey, setAddingPasskey] = useState(false);
+  // One-time passkey invite link state
+  const [newInviteName, setNewInviteName] = useState('');
+  const [creatingInvite, setCreatingInvite] = useState(false);
+  const [generatedInvite, setGeneratedInvite] = useState<{ label: string; url: string } | null>(
+    null
+  );
+  const [copiedInviteUrl, setCopiedInviteUrl] = useState(false);
+
   const [confirmResetBoard, setConfirmResetBoard] = useState(false);
   const [resettingBoard, setResettingBoard] = useState(false);
 
@@ -119,59 +141,60 @@ export function AdminDashboardPage({ onNavigateHome }: AdminDashboardPageProps) 
     });
   }, []);
 
-  const fetchOverview = useCallback(
-    async (authToken: string) => {
-      setLoading(true);
-      setErrorBanner(null);
-      try {
-        const res = await fetch('/api/admin/overview', {
-          headers: { Authorization: `Bearer ${authToken}` },
-        });
-        if (res.status === 401) {
-          setToken(null);
-          setOverview(null);
-          return;
-        }
-        if (!res.ok) {
-          throw new Error('Could not load organizer dashboard.');
-        }
-        const data = (await res.json()) as AdminOverviewResponse;
-        setOverview(data);
-        syncDraftsFromOverview(data);
-      } catch (err) {
-        setErrorBanner(err instanceof Error ? err.message : 'Failed to load dashboard.');
-      } finally {
-        setLoading(false);
+  const fetchOverview = useCallback(async () => {
+    setLoading(true);
+    setErrorBanner(null);
+    try {
+      const res = await fetch('/api/admin/overview', {
+        credentials: 'include',
+      });
+      if (res.status === 401) {
+        setAuthenticated(false);
+        setOverview(null);
+        return;
       }
-    },
-    [syncDraftsFromOverview]
-  );
+      if (!res.ok) {
+        throw new Error('Could not load organizer dashboard.');
+      }
+      const data = (await res.json()) as AdminOverviewResponse;
+      setOverview(data);
+      syncDraftsFromOverview(data);
+    } catch (err) {
+      setErrorBanner(err instanceof Error ? err.message : 'Failed to load dashboard.');
+    } finally {
+      setLoading(false);
+    }
+  }, [syncDraftsFromOverview]);
 
   useEffect(() => {
-    if (token) {
-      void fetchOverview(token);
+    if (authenticated) {
+      void fetchOverview();
     }
-  }, [token, fetchOverview]);
+  }, [authenticated, fetchOverview]);
+
+  const handleAuthenticated = useCallback((label: string) => {
+    setPasskeyLabel(label);
+    setAuthenticated(true);
+  }, []);
 
   async function handleLogout() {
-    if (token) {
-      try {
-        await fetch('/api/auth/logout', {
-          method: 'POST',
-          headers: { Authorization: `Bearer ${token}` },
-        });
-      } catch {
-        // ignore network errors on logout
-      }
+    try {
+      await fetch('/api/auth/logout', {
+        method: 'POST',
+        credentials: 'include',
+        headers: CSRF_HEADERS,
+      });
+    } catch {
+      // ignore network errors on logout
     }
-    setToken(null);
+    setAuthenticated(false);
     setOverview(null);
     setPasskeyLabel('');
+    setGeneratedInvite(null);
   }
 
   async function handleSaveScores(e: React.FormEvent) {
     e.preventDefault();
-    if (!token) return;
     setSavingScores(true);
     setErrorBanner(null);
     try {
@@ -183,9 +206,10 @@ export function AdminDashboardPage({ onNavigateHome }: AdminDashboardPageProps) 
       }));
       const res = await fetch('/api/admin/scores', {
         method: 'PUT',
+        credentials: 'include',
         headers: {
           'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
+          ...CSRF_HEADERS,
         },
         body: JSON.stringify({ quarters }),
       });
@@ -202,13 +226,13 @@ export function AdminDashboardPage({ onNavigateHome }: AdminDashboardPageProps) 
   }
 
   async function handleRandomizeNumbers() {
-    if (!token) return;
     setLockingNumbers(true);
     setErrorBanner(null);
     try {
       const res = await fetch('/api/admin/numbers/randomize', {
         method: 'POST',
-        headers: { Authorization: `Bearer ${token}` },
+        credentials: 'include',
+        headers: CSRF_HEADERS,
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Could not lock axis numbers.');
@@ -224,15 +248,15 @@ export function AdminDashboardPage({ onNavigateHome }: AdminDashboardPageProps) 
 
   async function handleSaveSettings(e: React.FormEvent) {
     e.preventDefault();
-    if (!token) return;
     setSavingSettings(true);
     setErrorBanner(null);
     try {
       const res = await fetch('/api/admin/settings', {
         method: 'PUT',
+        credentials: 'include',
         headers: {
           'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
+          ...CSRF_HEADERS,
         },
         body: JSON.stringify({
           teamAName: settingsDraft.teamAName,
@@ -262,56 +286,75 @@ export function AdminDashboardPage({ onNavigateHome }: AdminDashboardPageProps) 
     }
   }
 
-  async function handleAddPasskey(e: React.FormEvent) {
+  async function handleCreateInviteLink(e: React.FormEvent) {
     e.preventDefault();
-    if (!token) return;
-    setAddingPasskey(true);
+    const trimmed = newInviteName.trim();
+    if (!trimmed) {
+      setErrorBanner('Enter a name for the passkey (for example, "Doug Smith").');
+      return;
+    }
+    setCreatingInvite(true);
+    setErrorBanner(null);
+    setCopiedInviteUrl(false);
+
+    try {
+      const res = await fetch('/api/admin/passkeys/invites', {
+        method: 'POST',
+        credentials: 'include',
+        headers: {
+          'Content-Type': 'application/json',
+          ...CSRF_HEADERS,
+        },
+        body: JSON.stringify({ label: trimmed }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Could not create invite link.');
+
+      setOverview(data.overview as AdminOverviewResponse);
+      setGeneratedInvite({ label: data.label as string, url: data.inviteUrl as string });
+      setNewInviteName('');
+      showToast(`Created a 1-tap passkey invite link for ${data.label}.`);
+    } catch (err) {
+      setErrorBanner(err instanceof Error ? err.message : 'Failed to create invite link.');
+    } finally {
+      setCreatingInvite(false);
+    }
+  }
+
+  async function handleCopyInviteUrl(url: string) {
+    try {
+      await navigator.clipboard.writeText(url);
+      setCopiedInviteUrl(true);
+      window.setTimeout(() => setCopiedInviteUrl(false), 2500);
+    } catch {
+      // Clipboard unavailable
+    }
+  }
+
+  async function handleRevokeInvite(id: string) {
     setErrorBanner(null);
     try {
-      const optRes = await fetch('/api/auth/passkey/register-options', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify({ label: newPasskeyLabel.trim() || 'Co-Organizer Device' }),
+      const res = await fetch(`/api/admin/passkeys/invites/${encodeURIComponent(id)}`, {
+        method: 'DELETE',
+        credentials: 'include',
+        headers: CSRF_HEADERS,
       });
-      const optData = await optRes.json();
-      if (!optRes.ok) throw new Error(optData.error || 'Could not start passkey setup.');
-
-      const attestation = await startRegistration({ optionsJSON: optData.options });
-
-      const verifyRes = await fetch('/api/auth/passkey/register-verify', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify({
-          challengeId: optData.challengeId,
-          response: attestation,
-        }),
-      });
-      const verifyData = await verifyRes.json();
-      if (!verifyRes.ok) throw new Error(verifyData.error || 'Passkey verification failed.');
-
-      setNewPasskeyLabel('');
-      await fetchOverview(token);
-      showToast(`Registered additional organizer passkey "${verifyData.label}".`);
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Could not revoke invite link.');
+      setOverview(data.overview as AdminOverviewResponse);
+      showToast('Passkey invite link revoked.');
     } catch (err) {
-      setErrorBanner(err instanceof Error ? err.message : 'Could not register new passkey.');
-    } finally {
-      setAddingPasskey(false);
+      setErrorBanner(err instanceof Error ? err.message : 'Could not revoke invite link.');
     }
   }
 
   async function handleDeletePasskey(id: string) {
-    if (!token) return;
     setErrorBanner(null);
     try {
       const res = await fetch(`/api/admin/passkeys/${encodeURIComponent(id)}`, {
         method: 'DELETE',
-        headers: { Authorization: `Bearer ${token}` },
+        credentials: 'include',
+        headers: CSRF_HEADERS,
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Could not remove passkey.');
@@ -323,13 +366,13 @@ export function AdminDashboardPage({ onNavigateHome }: AdminDashboardPageProps) 
   }
 
   async function handleResetBoard() {
-    if (!token) return;
     setResettingBoard(true);
     setErrorBanner(null);
     try {
       const res = await fetch('/api/admin/board/reset', {
         method: 'POST',
-        headers: { Authorization: `Bearer ${token}` },
+        credentials: 'include',
+        headers: CSRF_HEADERS,
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Could not reset board.');
@@ -365,13 +408,12 @@ export function AdminDashboardPage({ onNavigateHome }: AdminDashboardPageProps) 
     (Number(settingsDraft.q3Pct) || 0) +
     (Number(settingsDraft.q4Pct) || 0);
 
-  if (!token) {
+  if (inviteToken || !authenticated) {
     return (
       <AdminPasskeyGate
-        onAuthenticated={(newToken, label) => {
-          setToken(newToken);
-          setPasskeyLabel(label);
-        }}
+        initialInviteToken={inviteToken}
+        onClearInviteToken={() => setInviteToken(null)}
+        onAuthenticated={handleAuthenticated}
         onNavigateHome={onNavigateHome}
       />
     );
@@ -439,7 +481,7 @@ export function AdminDashboardPage({ onNavigateHome }: AdminDashboardPageProps) 
             {/* Context Line */}
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-ink-muted">
               <span>
-                Signed in with passkey <strong className="text-ink">{passkeyLabel}</strong> ·{' '}
+                Signed in as <strong className="text-ink">{passkeyLabel}</strong> (stays logged in for 30 days) ·{' '}
                 {overview.config.teamAName} vs. {overview.config.teamBName}
               </span>
               <span className="font-mono tabular-nums">
@@ -447,7 +489,7 @@ export function AdminDashboardPage({ onNavigateHome }: AdminDashboardPageProps) 
               </span>
             </div>
 
-            {/* Requirement #4: Financial Summary Strip (Pot + Organizer Net) */}
+            {/* Financial Summary Strip (Pot + Organizer Net) */}
             <section aria-label="Fundraiser Financials" className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
               <div className="rounded-xl bg-white border border-hairline p-4">
                 <div className="text-xs text-ink-muted">Total Collected</div>
@@ -522,11 +564,10 @@ export function AdminDashboardPage({ onNavigateHome }: AdminDashboardPageProps) 
               ))}
             </div>
 
-            {/* TAB 1: Form 1 — Record Purchase */}
+            {/* TAB 1: Record Purchase */}
             {activeTab === 'purchase' && (
               <AdminPurchaseForm
                 overview={overview}
-                token={token}
                 onSuccess={(updated, message) => {
                   setOverview(updated);
                   syncDraftsFromOverview(updated);
@@ -535,7 +576,7 @@ export function AdminDashboardPage({ onNavigateHome }: AdminDashboardPageProps) 
               />
             )}
 
-            {/* TAB 2: Form 2 — Quarter Scores & 0-9 Axis Numbers */}
+            {/* TAB 2: Quarter Scores & 0-9 Axis Numbers */}
             {activeTab === 'scores' && (
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
                 <form
@@ -741,7 +782,7 @@ export function AdminDashboardPage({ onNavigateHome }: AdminDashboardPageProps) 
               </div>
             )}
 
-            {/* TAB 3: Requirement #5 — Past Transactions Ledger */}
+            {/* TAB 3: Past Transactions Ledger */}
             {activeTab === 'transactions' && (
               <div className="rounded-xl bg-white border border-hairline overflow-hidden">
                 <div className="p-5 sm:p-6 border-b border-hairline flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -863,7 +904,7 @@ export function AdminDashboardPage({ onNavigateHome }: AdminDashboardPageProps) 
               </div>
             )}
 
-            {/* TAB 4: Variable Pricing, Venmo, Passkeys & Board Reset */}
+            {/* TAB 4: Variable Pricing, Venmo, Passkey Invite Links & Board Reset */}
             {activeTab === 'settings' && (
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
                 <form
@@ -1066,18 +1107,19 @@ export function AdminDashboardPage({ onNavigateHome }: AdminDashboardPageProps) 
                   </div>
                 </form>
 
-                {/* Right Column: Passkeys & Board Reset */}
+                {/* Right Column: Organizer Passkeys + 1-Tap Invite Link Generator & Board Reset */}
                 <div className="lg:col-span-5 space-y-6">
-                  <div className="rounded-xl bg-white border border-hairline p-5 sm:p-6 space-y-4">
+                  <div className="rounded-xl bg-white border border-hairline p-5 sm:p-6 space-y-5">
                     <div className="pb-3 border-b border-hairline">
                       <h2 className="font-display text-2xl font-bold text-ink">
                         Organizer Passkeys
                       </h2>
                       <p className="text-xs text-ink-muted mt-0.5">
-                        Register devices for both Doug Smith and Josh Lindsay.
+                        Create a one-tap invite link so Doug (or another organizer) can add their passkey with a single tap.
                       </p>
                     </div>
 
+                    {/* Registered Passkeys */}
                     <div className="divide-y divide-hairline">
                       {overview.passkeys.map((pk) => (
                         <div
@@ -1104,24 +1146,101 @@ export function AdminDashboardPage({ onNavigateHome }: AdminDashboardPageProps) 
                       ))}
                     </div>
 
-                    <form onSubmit={handleAddPasskey} className="pt-2 space-y-2.5">
+                    {/* Invite Link Generator Form */}
+                    <form onSubmit={handleCreateInviteLink} className="pt-3 border-t border-hairline space-y-2.5">
+                      <label
+                        htmlFor="invite-passkey-name"
+                        className="block text-xs font-semibold text-ink"
+                      >
+                        Passkey Name for Invite Link
+                      </label>
                       <input
+                        id="invite-passkey-name"
                         type="text"
-                        value={newPasskeyLabel}
-                        onChange={(e) => setNewPasskeyLabel(e.target.value)}
-                        placeholder="New device label (e.g. Doug's iPhone)"
+                        value={newInviteName}
+                        onChange={(e) => setNewInviteName(e.target.value)}
+                        placeholder="e.g. Doug Smith"
                         maxLength={60}
                         className="w-full h-11 px-3.5 rounded-lg border border-hairline bg-white text-sm text-ink focus:border-field-800 focus:outline-none"
                       />
                       <button
                         type="submit"
-                        disabled={addingPasskey}
-                        className="w-full min-h-[44px] px-4 py-2 rounded-lg bg-field-50 border border-field-800/25 text-field-900 text-sm font-semibold hover:bg-field-100 transition-colors inline-flex items-center justify-center gap-2 cursor-pointer"
+                        disabled={creatingInvite}
+                        className="w-full min-h-[44px] px-4 py-2 rounded-lg bg-field-800 text-white text-sm font-semibold hover:bg-field-700 disabled:opacity-60 transition-colors inline-flex items-center justify-center gap-2 cursor-pointer"
                       >
-                        <KeyRound className="w-4 h-4" aria-hidden="true" />
-                        <span>{addingPasskey ? 'Waiting for Biometrics…' : 'Register Another Passkey'}</span>
+                        <Link2 className="w-4 h-4" aria-hidden="true" />
+                        <span>{creatingInvite ? 'Creating Invite Link…' : 'Create Passkey Invite Link'}</span>
                       </button>
                     </form>
+
+                    {/* Newly Created Invite Link Box */}
+                    {generatedInvite && (
+                      <div className="rounded-xl bg-field-50 border border-field-800/25 p-4 space-y-2.5">
+                        <div className="text-xs font-semibold text-field-900">
+                          One-time invite link for {generatedInvite.label}
+                        </div>
+                        <p className="text-xs text-field-900/80 leading-relaxed">
+                          Text or email this link to {generatedInvite.label}. He just taps it and clicks &ldquo;Create My Passkey.&rdquo; Works once and expires in 7 days.
+                        </p>
+                        <input
+                          type="text"
+                          readOnly
+                          value={generatedInvite.url}
+                          onFocus={(e) => e.currentTarget.select()}
+                          aria-label="Generated passkey invite URL"
+                          className="w-full h-10 px-3 rounded-lg border border-hairline bg-white font-mono text-xs text-ink"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => void handleCopyInviteUrl(generatedInvite.url)}
+                          className="w-full min-h-[42px] px-4 py-2 rounded-lg bg-gold-500 text-field-950 text-xs font-bold hover:bg-gold-400 transition-colors inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                        >
+                          {copiedInviteUrl ? (
+                            <>
+                              <Check className="w-4 h-4" aria-hidden="true" />
+                              <span>Copied Invite Link</span>
+                            </>
+                          ) : (
+                            <>
+                              <Copy className="w-4 h-4" aria-hidden="true" />
+                              <span>Copy Invite Link</span>
+                            </>
+                          )}
+                        </button>
+                      </div>
+                    )}
+
+                    {/* Active Pending Invites */}
+                    {overview.invites.length > 0 && (
+                      <div className="pt-3 border-t border-hairline space-y-2">
+                        <div className="text-xs font-semibold text-ink-muted">
+                          Pending Unused Invites ({overview.invites.length})
+                        </div>
+                        <div className="divide-y divide-hairline">
+                          {overview.invites.map((inv) => (
+                            <div
+                              key={inv.id}
+                              className="py-2.5 flex items-center justify-between gap-3 text-xs"
+                            >
+                              <div className="min-w-0">
+                                <div className="font-semibold text-ink truncate">{inv.label}</div>
+                                <div className="text-ink-muted font-mono tabular-nums">
+                                  Expires {formatTimestamp(inv.expiresAt)}
+                                </div>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => void handleRevokeInvite(inv.id)}
+                                aria-label={`Revoke invite for ${inv.label}`}
+                                className="min-h-[36px] px-2.5 rounded-lg text-ink-muted hover:text-red-700 hover:bg-red-50 font-semibold transition-colors cursor-pointer"
+                              >
+                                Revoke
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
                   </div>
 
                   {/* Start Fresh / Reset Board */}
