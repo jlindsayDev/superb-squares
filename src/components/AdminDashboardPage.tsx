@@ -47,6 +47,7 @@ const CSRF_HEADERS = {
 export function AdminDashboardPage({ onNavigateHome }: AdminDashboardPageProps) {
   const [inviteToken, setInviteToken] = useState<string | null>(() => readAndStripInviteParam());
   const [authenticated, setAuthenticated] = useState(false);
+  const [sessionNotice, setSessionNotice] = useState<string | null>(null);
   const [passkeyLabel, setPasskeyLabel] = useState<string>('');
   const [overview, setOverview] = useState<AdminOverviewResponse | null>(null);
   const [loading, setLoading] = useState(false);
@@ -149,6 +150,9 @@ export function AdminDashboardPage({ onNavigateHome }: AdminDashboardPageProps) 
         credentials: 'include',
       });
       if (res.status === 401) {
+        setSessionNotice(
+          'Your passkey verified, but your browser did not retain the session cookie. Ensure cookies are enabled (or open /admin in a direct browser tab) and sign in again.'
+        );
         setAuthenticated(false);
         setOverview(null);
         return;
@@ -173,6 +177,7 @@ export function AdminDashboardPage({ onNavigateHome }: AdminDashboardPageProps) 
   }, [authenticated, fetchOverview]);
 
   const handleAuthenticated = useCallback((label: string) => {
+    setSessionNotice(null);
     setPasskeyLabel(label);
     setAuthenticated(true);
   }, []);
@@ -412,6 +417,7 @@ export function AdminDashboardPage({ onNavigateHome }: AdminDashboardPageProps) 
     return (
       <AdminPasskeyGate
         initialInviteToken={inviteToken}
+        sessionNotice={sessionNotice}
         onClearInviteToken={() => setInviteToken(null)}
         onAuthenticated={handleAuthenticated}
         onNavigateHome={onNavigateHome}

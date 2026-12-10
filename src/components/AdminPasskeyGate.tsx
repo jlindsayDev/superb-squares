@@ -14,6 +14,7 @@ import {
 
 interface AdminPasskeyGateProps {
   initialInviteToken: string | null;
+  sessionNotice?: string | null;
   onClearInviteToken: () => void;
   onAuthenticated: (passkeyLabel: string) => void;
   onNavigateHome: () => void;
@@ -21,6 +22,7 @@ interface AdminPasskeyGateProps {
 
 export function AdminPasskeyGate({
   initialInviteToken,
+  sessionNotice,
   onClearInviteToken,
   onAuthenticated,
   onNavigateHome,
@@ -31,11 +33,17 @@ export function AdminPasskeyGate({
   const [busy, setBusy] = useState(false);
   const [deviceLabel, setDeviceLabel] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const [showSessionNotice, setShowSessionNotice] = useState<boolean>(Boolean(sessionNotice));
   const [iframeBlocked, setIframeBlocked] = useState(false);
   const [copiedUrl, setCopiedUrl] = useState(false);
 
   const isInIframe = typeof window !== 'undefined' && window.self !== window.top;
   const adminUrl = typeof window !== 'undefined' ? window.location.href : '/admin';
+  const displayedError = error || (showSessionNotice ? sessionNotice ?? null : null);
+
+  useEffect(() => {
+    setShowSessionNotice(Boolean(sessionNotice));
+  }, [sessionNotice]);
 
   useEffect(() => {
     let active = true;
@@ -112,6 +120,7 @@ export function AdminPasskeyGate({
     if (!initialInviteToken) return;
     setBusy(true);
     setError(null);
+    setShowSessionNotice(false);
     setIframeBlocked(false);
 
     try {
@@ -161,6 +170,7 @@ export function AdminPasskeyGate({
     e.preventDefault();
     setBusy(true);
     setError(null);
+    setShowSessionNotice(false);
     setIframeBlocked(false);
 
     try {
@@ -208,6 +218,7 @@ export function AdminPasskeyGate({
   async function handlePasskeyLogin() {
     setBusy(true);
     setError(null);
+    setShowSessionNotice(false);
     setIframeBlocked(false);
 
     try {
@@ -376,14 +387,14 @@ export function AdminPasskeyGate({
             </div>
           )}
 
-          {error && (
+          {displayedError && (
             <div
               role="alert"
               className="mt-5 rounded-xl bg-red-50 border border-red-200 p-4 text-xs sm:text-sm text-red-900 space-y-3"
             >
               <div className="flex items-start gap-2.5">
                 <ShieldAlert className="w-4 h-4 text-red-700 shrink-0 mt-0.5" aria-hidden="true" />
-                <span>{error}</span>
+                <span>{displayedError}</span>
               </div>
 
               {iframeBlocked && (

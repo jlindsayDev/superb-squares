@@ -74,17 +74,32 @@ function json(data: unknown, status = 200, extraHeaders?: Record<string, string>
     status,
     headers: {
       'Content-Type': 'application/json; charset=utf-8',
+      'Cache-Control': 'no-store',
       ...extraHeaders,
     },
   });
 }
 
-function buildSessionCookieHeader(rawToken: string): string {
-  return `${SESSION_COOKIE_NAME}=${encodeURIComponent(rawToken)}; Path=/; HttpOnly; Secure; SameSite=None; Partitioned; Max-Age=${SESSION_MAX_AGE_SECONDS}`;
+function isHttpsRequest(request: Request): boolean {
+  const forwardedProto = request.headers.get('x-forwarded-proto');
+  if (forwardedProto) {
+    return forwardedProto.split(',')[0].trim().toLowerCase() === 'https';
+  }
+  try {
+    return new URL(request.url).protocol === 'https:';
+  } catch {
+    return true;
+  }
 }
 
-function buildClearSessionCookieHeader(): string {
-  return `${SESSION_COOKIE_NAME}=; Path=/; HttpOnly; Secure; SameSite=None; Partitioned; Max-Age=0`;
+function buildSessionCookieHeader(request: Request, rawToken: string): string {
+  const secureAttr = isHttpsRequest(request) ? '; Secure' : '';
+  return `${SESSION_COOKIE_NAME}=${encodeURIComponent(rawToken)}; Path=/; HttpOnly${secureAttr}; SameSite=Lax; Max-Age=${SESSION_MAX_AGE_SECONDS}`;
+}
+
+function buildClearSessionCookieHeader(request: Request): string {
+  const secureAttr = isHttpsRequest(request) ? '; Secure' : '';
+  return `${SESSION_COOKIE_NAME}=; Path=/; HttpOnly${secureAttr}; SameSite=Lax; Max-Age=0`;
 }
 
 function parseCookies(cookieHeader: string | null): Record<string, string> {
@@ -1043,7 +1058,7 @@ export default {
         const headers: Record<string, string> = {};
         if (!session || Boolean(inviteTokenHash)) {
           const rawToken = await issueAdminSession(db, credential.id, label);
-          headers['Set-Cookie'] = buildSessionCookieHeader(rawToken);
+          headers['Set-Cookie'] = buildSessionCookieHeader(request, rawToken);
         }
 
         return json({ verified: true, label }, 201, headers);
@@ -1153,7 +1168,7 @@ export default {
         return json(
           { verified: true, passkeyLabel: stored.label },
           200,
-          { 'Set-Cookie': buildSessionCookieHeader(rawToken) }
+          { 'Set-Cookie': buildSessionCookieHeader(request, rawToken) }
         );
       }
 
@@ -1165,7 +1180,7 @@ export default {
         if (session) {
           await db.prepare('DELETE FROM admin_sessions WHERE token_hash = ?').bind(session.tokenHash).run();
         }
-        return json({ ok: true }, 200, { 'Set-Cookie': buildClearSessionCookieHeader() });
+        return json({ ok: true }, 200, { 'Set-Cookie': buildClearSessionCookieHeader(request) });
       }
 
       // =====================================================================
