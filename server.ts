@@ -22,9 +22,31 @@ import {
   resetBoardData,
 } from './server/db.ts';
 import type { PurchaseMode, QuarterKey } from './src/shared/types.ts';
+import {
+  fillRemainingAxisNumbers,
+  isValidDigit,
+  planAmericaModeAssignment,
+  type GridCellSnapshot,
+} from './src/shared/americaMode.ts';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const PORT = Number(process.env.PORT) || 3000;
+
+function resolvePort(): number {
+  const portFlagIdx = process.argv.indexOf('--port');
+  if (portFlagIdx !== -1 && process.argv[portFlagIdx + 1]) {
+    const cliPort = Number(process.argv[portFlagIdx + 1]);
+    if (Number.isInteger(cliPort) && cliPort > 0) {
+      return cliPort;
+    }
+  }
+  const envPort = Number(process.env.PORT);
+  if (Number.isInteger(envPort) && envPort > 0) {
+    return envPort;
+  }
+  return 3000;
+}
+
+const PORT = resolvePort();
 
 interface PendingChallenge {
   challenge: string;
@@ -672,23 +694,19 @@ async function startServer(): Promise<void> {
         }
       }
 
-      const targetRow = Number(body.rowIndex);
-      const targetCol = Number(body.colIndex);
+      const teamADigitRaw = body.teamADigit !== undefined ? Number(body.teamADigit) : NaN;
+      const teamBDigitRaw = body.teamBDigit !== undefined ? Number(body.teamBDigit) : NaN;
       if (purchaseMode === 'america_mode') {
-        if (
-          !Number.isInteger(targetRow) ||
-          targetRow < 0 ||
-          targetRow > 9 ||
-          !Number.isInteger(targetCol) ||
-          targetCol < 0 ||
-          targetCol > 9
-        ) {
-          res.status(400).json({ error: 'Select a valid open square on the 10x10 grid for America Mode.' });
+        if (!isValidDigit(teamADigitRaw) || !isValidDigit(teamBDigitRaw)) {
+          res.status(400).json({
+            error: `Select valid last score digits (0–9) for both ${config.teamAName} and ${config.teamBName}.`,
+          });
           return;
         }
       }
 
       const executePurchase = db.transaction(() => {
+        const currentConfig = getBoardConfig();
         let resolvedSupporterId: number;
         if (supporterIdInput !== null) {
           const existingSup = db
@@ -706,18 +724,85 @@ async function startServer(): Promise<void> {
         }
 
         let chosenSquares: Array<{ id: number; row_index: number; col_index: number }> = [];
+        let revealedDigits: {
+          teamADigit: number;
+          teamBDigit: number;
+          newlyRevealedCol: boolean;
+          newlyRevealedRow: boolean;
+        } | null = null;
+        let relocatedStandardSquare: {
+          supporterName: string | null;
+          from: { rowIndex: number; colIndex: number };
+          to: { rowIndex: number; colIndex: number };
+        } | null = null;
+        let americaPlan: ReturnType<typeof planAmericaModeAssignment> | null = null;
 
         if (purchaseMode === 'america_mode') {
-          const cell = db
-            .prepare('SELECT id, row_index, col_index, supporter_id FROM squares WHERE row_index = ? AND col_index = ?')
-            .get(targetRow, targetCol) as
-            | { id: number; row_index: number; col_index: number; supporter_id: number | null }
-            | undefined;
+          const allSquaresRows = db
+            .prepare(`
+              SELECT
+                sq.id,
+                sq.row_index,
+                sq.col_index,
+                sq.supporter_id,
+                sup.name AS supporter_name,
+                sq.transaction_id,
+                sq.purchase_mode,
+                sq.assigned_at
+              FROM squares sq
+              LEFT JOIN supporters sup ON sup.id = sq.supporter_id
+            `)
+            .all() as Array<{
+              id: number;
+              row_index: number;
+              col_index: number;
+              supporter_id: number | null;
+              supporter_name: string | null;
+              transaction_id: number | null;
+              purchase_mode: PurchaseMode | null;
+              assigned_at: string | null;
+            }>;
 
-          if (!cell || cell.supporter_id !== null) {
-            throw new Error('SQUARE_ALREADY_TAKEN');
+          const snapshots: GridCellSnapshot[] = allSquaresRows.map((sq) => ({
+            id: sq.id,
+            rowIndex: sq.row_index,
+            colIndex: sq.col_index,
+            supporterId: sq.supporter_id,
+            supporterName: sq.supporter_name,
+            transactionId: sq.transaction_id,
+            purchaseMode: sq.purchase_mode,
+            assignedAt: sq.assigned_at,
+          }));
+
+          americaPlan = planAmericaModeAssignment({
+            teamADigit: teamADigitRaw,
+            teamBDigit: teamBDigitRaw,
+            colNumbers: currentConfig.colNumbers,
+            rowNumbers: currentConfig.rowNumbers,
+            numbersLocked: currentConfig.numbersLocked,
+            squares: snapshots,
+            shuffle: cryptoShuffle,
+          });
+
+          if (!americaPlan.ok) {
+            throw new Error(
+              `AMERICA_CONFLICT:${americaPlan.code}:${americaPlan.ownerName ?? ''}`
+            );
           }
-          chosenSquares = [{ id: cell.id, row_index: cell.row_index, col_index: cell.col_index }];
+
+          chosenSquares = [
+            {
+              id: americaPlan.plan.targetCell.id,
+              row_index: americaPlan.plan.targetCell.rowIndex,
+              col_index: americaPlan.plan.targetCell.colIndex,
+            },
+          ];
+          revealedDigits = {
+            teamADigit: americaPlan.plan.teamADigit,
+            teamBDigit: americaPlan.plan.teamBDigit,
+            newlyRevealedCol: americaPlan.plan.newlyRevealedCol,
+            newlyRevealedRow: americaPlan.plan.newlyRevealedRow,
+          };
         } else {
           const openSquares = db
             .prepare('SELECT id, row_index, col_index FROM squares WHERE supporter_id IS NULL')
@@ -735,8 +820,8 @@ async function startServer(): Promise<void> {
         // America Mode: 100% goes to the Bobcats fundraiser!
         let potCents = 0;
         if (purchaseMode === 'standard') {
-          const baseValueCents = chosenSquares.length * config.squarePriceCents;
-          const rawPotCents = Math.round((baseValueCents * config.potSplitPercent) / 100);
+          const baseValueCents = chosenSquares.length * currentConfig.squarePriceCents;
+          const rawPotCents = Math.round((baseValueCents * currentConfig.potSplitPercent) / 100);
           potCents = Math.min(amountPaidCents, rawPotCents);
         }
         const organizerCents = amountPaidCents - potCents;
@@ -760,13 +845,54 @@ async function startServer(): Promise<void> {
           );
 
         const transactionId = Number(txRes.lastInsertRowid);
-        const assignStmt = db.prepare(`
-          UPDATE squares
-          SET supporter_id = ?, transaction_id = ?, purchase_mode = ?, assigned_at = datetime('now')
-          WHERE id = ?
-        `);
-        for (const sq of chosenSquares) {
-          assignStmt.run(resolvedSupporterId, transactionId, purchaseMode, sq.id);
+
+        if (purchaseMode === 'america_mode' && americaPlan && americaPlan.ok) {
+          const { plan } = americaPlan;
+          if (plan.relocation) {
+            const { fromCell, toOpenCell } = plan.relocation;
+            db.prepare(`
+              UPDATE squares
+              SET supporter_id = ?, transaction_id = ?, purchase_mode = ?, assigned_at = ?
+              WHERE id = ? AND supporter_id IS NULL
+            `).run(
+              fromCell.supporterId,
+              fromCell.transactionId ?? null,
+              fromCell.purchaseMode ?? 'standard',
+              fromCell.assignedAt ?? null,
+              toOpenCell.id
+            );
+            relocatedStandardSquare = {
+              supporterName: fromCell.supporterName ?? null,
+              from: { rowIndex: fromCell.rowIndex, colIndex: fromCell.colIndex },
+              to: { rowIndex: toOpenCell.rowIndex, colIndex: toOpenCell.colIndex },
+            };
+          }
+
+          db.prepare(`
+            UPDATE squares
+            SET supporter_id = ?, transaction_id = ?, purchase_mode = 'america_mode', assigned_at = datetime('now')
+            WHERE id = ?
+          `).run(resolvedSupporterId, transactionId, plan.targetCell.id);
+
+          if (plan.newlyRevealedCol || plan.newlyRevealedRow) {
+            db.prepare(`
+              UPDATE board_config
+              SET col_numbers_json = ?, row_numbers_json = ?, updated_at = datetime('now')
+              WHERE id = 1
+            `).run(
+              JSON.stringify(plan.nextColNumbers),
+              JSON.stringify(plan.nextRowNumbers)
+            );
+          }
+        } else {
+          const assignStmt = db.prepare(`
+            UPDATE squares
+            SET supporter_id = ?, transaction_id = ?, purchase_mode = ?, assigned_at = datetime('now')
+            WHERE id = ?
+          `);
+          for (const sq of chosenSquares) {
+            assignStmt.run(resolvedSupporterId, transactionId, purchaseMode, sq.id);
+          }
         }
 
         return {
@@ -775,6 +901,8 @@ async function startServer(): Promise<void> {
             rowIndex: sq.row_index,
             colIndex: sq.col_index,
           })),
+          revealedDigits,
+          relocatedStandardSquare,
         };
       });
 
@@ -789,8 +917,27 @@ async function startServer(): Promise<void> {
           res.status(404).json({ error: 'Selected returning supporter was not found.' });
           return;
         }
-        if (err.message === 'SQUARE_ALREADY_TAKEN') {
-          res.status(409).json({ error: 'That square has already been claimed. Please pick another open square.' });
+        if (err.message.startsWith('AMERICA_CONFLICT:')) {
+          const [, code, ownerName] = err.message.split(':');
+          if (code === 'taken_america_mode') {
+            res.status(409).json({
+              error: ownerName
+                ? `That score ending was already claimed via America Mode by ${ownerName}.`
+                : 'That score ending was already claimed via America Mode.',
+            });
+            return;
+          }
+          if (code === 'taken_locked') {
+            res.status(409).json({
+              error: ownerName
+                ? `That score square is already owned by ${ownerName} and axis numbers are locked.`
+                : 'That score square is already claimed and axis numbers are locked.',
+            });
+            return;
+          }
+          res.status(409).json({
+            error: 'No open squares remain on the board for this America Mode score combination.',
+          });
           return;
         }
         if (err.message.startsWith('INSUFFICIENT_SQUARES:')) {
@@ -865,9 +1012,8 @@ async function startServer(): Promise<void> {
         return;
       }
 
-      const digits = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9];
-      const colNumbers = cryptoShuffle(digits);
-      const rowNumbers = cryptoShuffle(digits);
+      const colNumbers = fillRemainingAxisNumbers(config.colNumbers, cryptoShuffle);
+      const rowNumbers = fillRemainingAxisNumbers(config.rowNumbers, cryptoShuffle);
 
       db.prepare(`
         UPDATE board_config
@@ -1053,16 +1199,30 @@ async function startServer(): Promise<void> {
   const httpServer = http.createServer(app);
 
   if (process.env.NODE_ENV !== 'production') {
-    const { createServer: createViteServer } = await import('vite');
-    const vite = await createViteServer({
-      server: {
-        middlewareMode: true,
-        hmr: { server: httpServer },
-        watch: process.env.DISABLE_HMR === 'true' ? null : undefined,
-      },
-      appType: 'spa',
+    const disableHmr = process.env.DISABLE_HMR === 'true';
+    const viteReady = import('vite').then(({ createServer: createViteServer }) =>
+      createViteServer({
+        server: {
+          middlewareMode: true,
+          hmr: { server: httpServer },
+          watch: disableHmr ? null : undefined,
+        },
+        appType: 'spa',
+      })
+    );
+
+    viteReady.catch((err) => {
+      console.error('Fatal Vite middleware startup error:', err);
+      process.exit(1);
     });
-    app.use(vite.middlewares);
+
+    app.use((req, res, next) => {
+      viteReady
+        .then((vite) => {
+          vite.middlewares(req, res, next);
+        })
+        .catch(next);
+    });
   } else {
     const distDir = path.resolve(__dirname, 'dist');
     app.use(express.static(distDir));

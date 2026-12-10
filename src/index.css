@@ -1,6 +1,29 @@
 @import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
 
-@theme {
+:root {
+  color-scheme: light;
+  --theme-canvas: #f6f7f4;
+  --theme-surface: #ffffff;
+  --theme-surface-elevated: #f3f6f2;
+  --theme-ink: #141a17;
+  --theme-ink-muted: #526059;
+  --theme-hairline: #dfe4dc;
+  --theme-focus: #14452f;
+}
+
+.dark {
+  color-scheme: dark;
+  --theme-canvas: #0b120f;
+  --theme-surface: #121c17;
+  --theme-surface-elevated: #18261f;
+  --theme-ink: #eef2ee;
+  --theme-ink-muted: #9cb0a5;
+  --theme-hairline: #23342b;
+  --theme-focus: #e8be3b;
+}
+
+@theme inline {
   --font-display: "Barlow Condensed", system-ui, sans-serif;
   --font-sans: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
@@ -9,26 +32,32 @@
   --color-field-900: #103524;
   --color-field-800: #14452f;
   --color-field-700: #1c5c3f;
+  --color-field-600: #257350;
+  --color-field-400: #4fb887;
+  --color-field-300: #7dd3ab;
   --color-field-100: #e7f1ec;
   --color-field-50: #f3f8f5;
 
   --color-gold-600: #b3830e;
   --color-gold-500: #d4a017;
-  --color-gold-400: #e5b832;
+  --color-gold-400: #e8be3b;
+  --color-gold-300: #f2d26d;
   --color-gold-100: #fbf3d9;
   --color-gold-50: #fdf9ec;
 
-  --color-chalk: #f6f7f4;
-  --color-ink: #141a17;
-  --color-ink-muted: #526059;
-  --color-hairline: #dfe4dc;
+  --color-chalk: var(--theme-canvas);
+  --color-surface: var(--theme-surface);
+  --color-surface-alt: var(--theme-surface-elevated);
+  --color-ink: var(--theme-ink);
+  --color-ink-muted: var(--theme-ink-muted);
+  --color-hairline: var(--theme-hairline);
 }
 
 @layer base {
   html {
     scroll-behavior: smooth;
-    background-color: var(--color-chalk);
-    color: var(--color-ink);
+    background-color: var(--theme-canvas);
+    color: var(--theme-ink);
     font-family: var(--font-sans);
     -webkit-font-smoothing: antialiased;
   }
@@ -36,8 +65,14 @@
   body {
     margin: 0;
     min-height: 100vh;
-    background-color: var(--color-chalk);
-    color: var(--color-ink);
+    background-color: var(--theme-canvas);
+    color: var(--theme-ink);
+    transition: background-color 150ms cubic-bezier(0.16, 1, 0.3, 1),
+      color 150ms cubic-bezier(0.16, 1, 0.3, 1);
+  }
+
+  .dark body {
+    letter-spacing: 0.006em;
   }
 
   h1, h2, h3 {
@@ -45,7 +80,7 @@
   }
 
   :focus-visible {
-    outline: 2px solid var(--color-field-800);
+    outline: 2px solid var(--theme-focus);
     outline-offset: 2px;
   }
 }

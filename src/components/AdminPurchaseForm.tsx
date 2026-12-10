@@ -1,12 +1,19 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { AdminOverviewResponse, PurchaseMode } from '../shared/types.ts';
-import { formatDollars, formatSquareCoord, getInitials } from '../lib/format.ts';
-import { Check, Star } from 'lucide-react';
+import {
+  evaluateAmericaModePair,
+  normalizeAxisNumbers,
+  type GridCellSnapshot,
+} from '../shared/americaMode.ts';
+import { formatDollars, formatSquareCoord } from '../lib/format.ts';
+import { AlertCircle, ArrowRightLeft, CheckCircle2, Sparkles, Star } from 'lucide-react';
 
 interface AdminPurchaseFormProps {
   overview: AdminOverviewResponse;
   onSuccess: (updated: AdminOverviewResponse, message: string) => void;
 }
+
+const DIGITS = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9] as const;
 
 export function AdminPurchaseForm({ overview, onSuccess }: AdminPurchaseFormProps) {
   const { config, stats, supporters, squares } = overview;
@@ -21,9 +28,8 @@ export function AdminPurchaseForm({ overview, onSuccess }: AdminPurchaseFormProp
   const [amountDollars, setAmountDollars] = useState<string>(
     String(config.squarePriceCents / 100)
   );
-  const [selectedCell, setSelectedCell] = useState<{ rowIndex: number; colIndex: number } | null>(
-    null
-  );
+  const [teamADigit, setTeamADigit] = useState<number | null>(null);
+  const [teamBDigit, setTeamBDigit] = useState<number | null>(null);
   const [paymentMethod, setPaymentMethod] = useState<'Venmo' | 'Cash' | 'Other'>('Venmo');
   const [notes, setNotes] = useState('');
 
@@ -79,13 +85,58 @@ export function AdminPurchaseForm({ overview, onSuccess }: AdminPurchaseFormProp
     };
   }, [amountDollars, purchaseMode, squareCount, config.squarePriceCents, config.potSplitPercent]);
 
-  const gridRows = useMemo(() => {
-    const rows = Array.from({ length: 10 }, () => [] as typeof squares);
-    for (const sq of squares) {
-      rows[sq.rowIndex][sq.colIndex] = sq;
+  const cellSnapshots: GridCellSnapshot[] = useMemo(
+    () =>
+      squares.map((sq) => ({
+        id: sq.id,
+        rowIndex: sq.rowIndex,
+        colIndex: sq.colIndex,
+        supporterId: sq.supporterId,
+        supporterName: sq.supporterName,
+        purchaseMode: sq.purchaseMode,
+        assignedAt: sq.assignedAt,
+      })),
+    [squares]
+  );
+
+  const revealedColSet = useMemo(() => {
+    const set = new Set<number>();
+    for (const d of normalizeAxisNumbers(config.colNumbers)) {
+      if (d !== null) set.add(d);
     }
-    return rows;
-  }, [squares]);
+    return set;
+  }, [config.colNumbers]);
+
+  const revealedRowSet = useMemo(() => {
+    const set = new Set<number>();
+    for (const d of normalizeAxisNumbers(config.rowNumbers)) {
+      if (d !== null) set.add(d);
+    }
+    return set;
+  }, [config.rowNumbers]);
+
+  const selectedPairEvaluation = useMemo(() => {
+    if (teamADigit === null || teamBDigit === null) return null;
+    return evaluateAmericaModePair({
+      teamADigit,
+      teamBDigit,
+      colNumbers: config.colNumbers,
+      rowNumbers: config.rowNumbers,
+      numbersLocked: config.numbersLocked,
+      squares: cellSnapshots,
+    });
+  }, [
+    teamADigit,
+    teamBDigit,
+    config.colNumbers,
+    config.rowNumbers,
+    config.numbersLocked,
+    cellSnapshots,
+  ]);
+
+  const pairIsBookable =
+    selectedPairEvaluation?.status === 'open' ||
+    selectedPairEvaluation?.status === 'relocate_standard';
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -99,9 +150,17 @@ export function AdminPurchaseForm({ overview, onSuccess }: AdminPurchaseFormProp
       setError('Enter the supporter name.');
       return;
     }
-    if (purchaseMode === 'america_mode' && !selectedCell) {
-      setError('Click an open square on the mini-grid below to lock in America Mode.');
-      return;
+    if (purchaseMode === 'america_mode') {
+      if (teamADigit === null || teamBDigit === null) {
+        setError(
+          `Pick a last score digit (0–9) for both ${config.teamAName} and ${config.teamBName}.`
+        );
+        return;
+      }
+      if (!pairIsBookable) {
+        setError('That score combination is unavailable. Choose another digit pair.');
+        return;
+      }
     }
 
     setSubmitting(true);
@@ -113,8 +172,8 @@ export function AdminPurchaseForm({ overview, onSuccess }: AdminPurchaseFormProp
         purchaseMode,
         squareCount: purchaseMode === 'america_mode' ? 1 : squareCount,
         amountPaidDollars: Number(amountDollars),
-        rowIndex: purchaseMode === 'america_mode' ? selectedCell?.rowIndex : undefined,
-        colIndex: purchaseMode === 'america_mode' ? selectedCell?.colIndex : undefined,
+        teamADigit: purchaseMode === 'america_mode' ? teamADigit : undefined,
+        teamBDigit: purchaseMode === 'america_mode' ? teamBDigit : undefined,
         paymentMethod,
         notes: notes.trim(),
       };
@@ -133,38 +192,55 @@ export function AdminPurchaseForm({ overview, onSuccess }: AdminPurchaseFormProp
         throw new Error(data.error || 'Could not record purchase.');
       }
 
-      const assignedList = (data.assignedSquares as Array<{ rowIndex: number; colIndex: number }>)
-        .map((s) =>
-          formatSquareCoord(
-            s.rowIndex,
-            s.colIndex,
-            data.overview.config.rowNumbers,
-            data.overview.config.colNumbers
+      const updatedOverview = data.overview as AdminOverviewResponse;
+      let toastMsg: string;
+
+      if (purchaseMode === 'america_mode' && data.revealedDigits) {
+        const rd = data.revealedDigits as {
+          teamADigit: number;
+          teamBDigit: number;
+          newlyRevealedCol: boolean;
+          newlyRevealedRow: boolean;
+        };
+        const revealNote =
+          rd.newlyRevealedCol || rd.newlyRevealedRow
+            ? ' and revealed the axis digit(s) on the live grid'
+            : '';
+        const relocNote = data.relocatedStandardSquare
+          ? ` (${data.relocatedStandardSquare.supporterName || 'An existing standard square'} was moved to an open cell)`
+          : '';
+        toastMsg = `Assigned America Mode square ${updatedOverview.config.teamAName} _${rd.teamADigit} · ${updatedOverview.config.teamBName} _${rd.teamBDigit}${revealNote}${relocNote}.`;
+      } else {
+        const assignedList = (data.assignedSquares as Array<{ rowIndex: number; colIndex: number }>)
+          .map((s) =>
+            formatSquareCoord(
+              s.rowIndex,
+              s.colIndex,
+              updatedOverview.config.rowNumbers,
+              updatedOverview.config.colNumbers
+            )
           )
-        )
-        .join(', ');
+          .join(', ');
+        toastMsg = `Recorded purchase and assigned random square(s): ${assignedList}`;
+      }
 
       // Reset form cleanly
       setSupporterName('');
       setSupporterContact('');
       setSelectedSupporterId('');
-      setSelectedCell(null);
+      setTeamADigit(null);
+      setTeamBDigit(null);
       setSquareCount(1);
       setNotes('');
       setAmountDollars(
         String(
           (purchaseMode === 'america_mode'
-            ? data.overview.config.americaModePriceCents
-            : data.overview.config.squarePriceCents) / 100
+            ? updatedOverview.config.americaModePriceCents
+            : updatedOverview.config.squarePriceCents) / 100
         )
       );
 
-      onSuccess(
-        data.overview as AdminOverviewResponse,
-        `Recorded purchase and assigned ${
-          purchaseMode === 'america_mode' ? 'America Mode square' : 'square(s)'
-        }: ${assignedList}`
-      );
+      onSuccess(updatedOverview, toastMsg);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to save purchase.');
     } finally {
@@ -173,17 +249,20 @@ export function AdminPurchaseForm({ overview, onSuccess }: AdminPurchaseFormProp
   }
 
   return (
-    <form onSubmit={handleSubmit} className="rounded-xl bg-white border border-hairline p-5 sm:p-6 space-y-6">
+    <form
+      onSubmit={handleSubmit}
+      className="rounded-xl bg-surface border border-hairline p-5 sm:p-6 space-y-6"
+    >
       <div className="flex flex-wrap items-baseline justify-between gap-2 pb-4 border-b border-hairline">
         <div>
           <h2 className="font-display text-2xl font-bold text-ink">
             Record Supporter Purchase
           </h2>
           <p className="text-xs sm:text-sm text-ink-muted mt-0.5">
-            Payments are collected via cash or Venmo. Submitting assigns squares immediately on the live grid.
+            Payments are collected via cash or Venmo. Submitting updates the live public grid immediately.
           </p>
         </div>
-        <span className="font-mono text-xs text-field-800 font-semibold tabular-nums">
+        <span className="font-mono text-xs text-field-800 dark:text-field-300 font-semibold tabular-nums">
           {stats.squaresRemaining} open squares left
         </span>
       </div>
@@ -197,7 +276,9 @@ export function AdminPurchaseForm({ overview, onSuccess }: AdminPurchaseFormProp
               type="button"
               onClick={() => setSupporterType('new')}
               className={`min-h-[34px] px-3 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
-                supporterType === 'new' ? 'bg-white text-ink shadow-xs' : 'text-ink-muted hover:text-ink'
+                supporterType === 'new'
+                  ? 'bg-surface text-ink shadow-xs'
+                  : 'text-ink-muted hover:text-ink'
               }`}
             >
               New Supporter
@@ -208,7 +289,7 @@ export function AdminPurchaseForm({ overview, onSuccess }: AdminPurchaseFormProp
               disabled={supporters.length === 0}
               className={`min-h-[34px] px-3 rounded-md text-xs font-semibold transition-colors cursor-pointer disabled:opacity-50 ${
                 supporterType === 'returning'
-                  ? 'bg-white text-ink shadow-xs'
+                  ? 'bg-surface text-ink shadow-xs'
                   : 'text-ink-muted hover:text-ink'
               }`}
             >
@@ -222,7 +303,7 @@ export function AdminPurchaseForm({ overview, onSuccess }: AdminPurchaseFormProp
             value={selectedSupporterId}
             onChange={(e) => setSelectedSupporterId(e.target.value)}
             aria-label="Select returning supporter"
-            className="w-full h-11 px-3.5 rounded-lg border border-hairline bg-white text-sm text-ink focus:border-field-800 focus:outline-none"
+            className="w-full h-11 px-3.5 rounded-lg border border-hairline bg-surface text-sm text-ink focus:border-field-800 dark:focus:border-gold-400 focus:outline-none"
           >
             <option value="">Choose an existing supporter…</option>
             {supporters.map((s) => (
@@ -244,7 +325,7 @@ export function AdminPurchaseForm({ overview, onSuccess }: AdminPurchaseFormProp
                 onChange={(e) => setSupporterName(e.target.value)}
                 placeholder="e.g. Jordan Rivera"
                 maxLength={80}
-                className="w-full h-11 px-3.5 rounded-lg border border-hairline bg-white text-sm text-ink focus:border-field-800 focus:outline-none"
+                className="w-full h-11 px-3.5 rounded-lg border border-hairline bg-surface text-sm text-ink placeholder:text-ink-muted/65 focus:border-field-800 dark:focus:border-gold-400 focus:outline-none"
               />
             </div>
             <div>
@@ -258,7 +339,7 @@ export function AdminPurchaseForm({ overview, onSuccess }: AdminPurchaseFormProp
                 onChange={(e) => setSupporterContact(e.target.value)}
                 placeholder="e.g. 555-0123 or @jordanr"
                 maxLength={120}
-                className="w-full h-11 px-3.5 rounded-lg border border-hairline bg-white text-sm text-ink focus:border-field-800 focus:outline-none"
+                className="w-full h-11 px-3.5 rounded-lg border border-hairline bg-surface text-sm text-ink placeholder:text-ink-muted/65 focus:border-field-800 dark:focus:border-gold-400 focus:outline-none"
               />
             </div>
           </div>
@@ -274,13 +355,13 @@ export function AdminPurchaseForm({ overview, onSuccess }: AdminPurchaseFormProp
             onClick={() => setPurchaseMode('standard')}
             className={`text-left p-4 rounded-xl border transition-all cursor-pointer ${
               purchaseMode === 'standard'
-                ? 'border-field-800 bg-field-50 ring-2 ring-field-800/15'
-                : 'border-hairline bg-white hover:bg-chalk/50'
+                ? 'border-field-800 dark:border-field-400 bg-field-50 dark:bg-field-900/40 ring-2 ring-field-800/15 dark:ring-field-400/20'
+                : 'border-hairline bg-surface hover:bg-chalk/60'
             }`}
           >
             <div className="flex items-center justify-between gap-2">
               <span className="text-sm font-semibold text-ink">Standard Random Draw</span>
-              <span className="font-mono text-sm font-bold text-field-800 tabular-nums">
+              <span className="font-mono text-sm font-bold text-field-800 dark:text-field-300 tabular-nums">
                 {formatDollars(config.squarePriceCents)}/sq
               </span>
             </div>
@@ -294,27 +375,27 @@ export function AdminPurchaseForm({ overview, onSuccess }: AdminPurchaseFormProp
             onClick={() => setPurchaseMode('america_mode')}
             className={`text-left p-4 rounded-xl border transition-all cursor-pointer ${
               purchaseMode === 'america_mode'
-                ? 'border-gold-600 bg-gold-50 ring-2 ring-gold-500/25'
-                : 'border-hairline bg-white hover:bg-chalk/50'
+                ? 'border-gold-600 dark:border-gold-400 bg-gold-50 dark:bg-[#2a2310] ring-2 ring-gold-500/25'
+                : 'border-hairline bg-surface hover:bg-chalk/60'
             }`}
           >
             <div className="flex items-center justify-between gap-2">
               <span className="text-sm font-semibold text-ink inline-flex items-center gap-1.5">
-                <Star className="w-4 h-4 fill-gold-500 text-gold-600" aria-hidden="true" />
+                <Star className="w-4 h-4 fill-gold-500 text-gold-600 dark:fill-gold-400 dark:text-gold-300" aria-hidden="true" />
                 <span>America Mode</span>
               </span>
-              <span className="font-mono text-sm font-bold text-gold-600 tabular-nums">
+              <span className="font-mono text-sm font-bold text-gold-600 dark:text-gold-400 tabular-nums">
                 {formatDollars(config.americaModePriceCents)}/sq
               </span>
             </div>
             <p className="text-xs text-ink-muted mt-1">
-              Hand-pick a specific open square · 100% goes straight to Bobcats
+              Pick exact score endings (_0–_9) and reveal on grid · 100% to Bobcats
             </p>
           </button>
         </div>
       </div>
 
-      {/* Step 3: Quantity / Donation & America Mode Grid Picker */}
+      {/* Step 3: Quantity / Donation OR Fast 0–9 Score-Digit Pickers */}
       {purchaseMode === 'standard' ? (
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
           <div>
@@ -328,7 +409,7 @@ export function AdminPurchaseForm({ overview, onSuccess }: AdminPurchaseFormProp
               max={Math.max(1, stats.squaresRemaining)}
               value={squareCount}
               onChange={(e) => handleSquareCountChange(Number(e.target.value))}
-              className="w-full h-11 px-3.5 rounded-lg border border-hairline bg-white font-mono text-sm text-ink tabular-nums focus:border-field-800 focus:outline-none"
+              className="w-full h-11 px-3.5 rounded-lg border border-hairline bg-surface font-mono text-sm text-ink tabular-nums focus:border-field-800 dark:focus:border-gold-400 focus:outline-none"
             />
           </div>
 
@@ -343,7 +424,7 @@ export function AdminPurchaseForm({ overview, onSuccess }: AdminPurchaseFormProp
               step="0.01"
               value={amountDollars}
               onChange={(e) => handleAmountChange(e.target.value)}
-              className="w-full h-11 px-3.5 rounded-lg border border-hairline bg-white font-mono text-sm text-ink tabular-nums focus:border-field-800 focus:outline-none"
+              className="w-full h-11 px-3.5 rounded-lg border border-hairline bg-surface font-mono text-sm text-ink tabular-nums focus:border-field-800 dark:focus:border-gold-400 focus:outline-none"
             />
           </div>
 
@@ -355,7 +436,7 @@ export function AdminPurchaseForm({ overview, onSuccess }: AdminPurchaseFormProp
               id="payment-method"
               value={paymentMethod}
               onChange={(e) => setPaymentMethod(e.target.value as 'Venmo' | 'Cash' | 'Other')}
-              className="w-full h-11 px-3.5 rounded-lg border border-hairline bg-white text-sm text-ink focus:border-field-800 focus:outline-none"
+              className="w-full h-11 px-3.5 rounded-lg border border-hairline bg-surface text-sm text-ink focus:border-field-800 dark:focus:border-gold-400 focus:outline-none"
             >
               <option value="Venmo">Venmo</option>
               <option value="Cash">Cash</option>
@@ -364,7 +445,7 @@ export function AdminPurchaseForm({ overview, onSuccess }: AdminPurchaseFormProp
           </div>
         </div>
       ) : (
-        <div className="space-y-4">
+        <div className="space-y-5">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label htmlFor="am-amount" className="block text-xs font-medium text-ink-muted mb-1">
@@ -377,7 +458,7 @@ export function AdminPurchaseForm({ overview, onSuccess }: AdminPurchaseFormProp
                 step="0.01"
                 value={amountDollars}
                 onChange={(e) => setAmountDollars(e.target.value)}
-                className="w-full h-11 px-3.5 rounded-lg border border-hairline bg-white font-mono text-sm text-ink tabular-nums focus:border-gold-600 focus:outline-none"
+                className="w-full h-11 px-3.5 rounded-lg border border-hairline bg-surface font-mono text-sm text-ink tabular-nums focus:border-gold-600 dark:focus:border-gold-400 focus:outline-none"
               />
             </div>
 
@@ -389,7 +470,7 @@ export function AdminPurchaseForm({ overview, onSuccess }: AdminPurchaseFormProp
                 id="am-method"
                 value={paymentMethod}
                 onChange={(e) => setPaymentMethod(e.target.value as 'Venmo' | 'Cash' | 'Other')}
-                className="w-full h-11 px-3.5 rounded-lg border border-hairline bg-white text-sm text-ink focus:border-field-800 focus:outline-none"
+                className="w-full h-11 px-3.5 rounded-lg border border-hairline bg-surface text-sm text-ink focus:border-field-800 dark:focus:border-gold-400 focus:outline-none"
               >
                 <option value="Venmo">Venmo</option>
                 <option value="Cash">Cash</option>
@@ -398,80 +479,202 @@ export function AdminPurchaseForm({ overview, onSuccess }: AdminPurchaseFormProp
             </div>
           </div>
 
-          <div>
-            <div className="flex items-center justify-between gap-2 mb-2">
-              <span className="text-xs font-semibold text-ink">
-                Click an Open Square on the Grid ({config.teamAName} top · {config.teamBName} left)
+          {/* Score-Digit Selector Card */}
+          <div className="rounded-xl border border-hairline bg-chalk p-4 sm:p-5 space-y-4">
+            <div className="flex flex-wrap items-baseline justify-between gap-2">
+              <span className="text-sm font-semibold text-ink">
+                Choose Score Ending Digits
               </span>
-              <span className="font-mono text-xs font-semibold text-gold-600">
-                {selectedCell
-                  ? `Selected: ${formatSquareCoord(
-                      selectedCell.rowIndex,
-                      selectedCell.colIndex,
-                      config.rowNumbers,
-                      config.colNumbers
-                    )}`
-                  : 'None selected'}
+              <span className="font-mono text-xs font-semibold text-gold-600 dark:text-gold-400 tabular-nums">
+                {teamADigit !== null || teamBDigit !== null
+                  ? `${config.teamAName} ${teamADigit !== null ? `_${teamADigit}` : '_?'} · ${config.teamBName} ${teamBDigit !== null ? `_${teamBDigit}` : '_?'}`
+                  : 'Select one digit for each team'}
               </span>
             </div>
 
-            <div className="overflow-x-auto rounded-lg border border-hairline bg-chalk p-2">
-              <div className="min-w-[440px] grid grid-cols-[28px_repeat(10,minmax(0,1fr))] gap-1">
-                <div />
-                {Array.from({ length: 10 }, (_, c) => (
-                  <div
-                    key={`picker-col-${c}`}
-                    className="text-center font-mono text-[11px] font-bold text-field-900 py-0.5"
-                  >
-                    {config.colNumbers ? config.colNumbers[c] : `C${c + 1}`}
-                  </div>
-                ))}
+            {/* Team A 0-9 Picker */}
+            <div>
+              <div className="flex items-center justify-between text-xs mb-2">
+                <span className="font-semibold text-ink">
+                  {config.teamAName} Last Digit <span className="text-ink-muted font-normal">(Columns)</span>
+                </span>
+                {teamADigit !== null && (
+                  <span className="font-mono text-ink-muted">
+                    {revealedColSet.has(teamADigit) ? 'Already on grid' : 'Will reveal on random column'}
+                  </span>
+                )}
+              </div>
+              <div className="grid grid-cols-5 sm:grid-cols-10 gap-2">
+                {DIGITS.map((d) => {
+                  const isSelected = teamADigit === d;
+                  const isRevealed = revealedColSet.has(d);
+                  const pairEval =
+                    teamBDigit !== null
+                      ? evaluateAmericaModePair({
+                          teamADigit: d,
+                          teamBDigit,
+                          colNumbers: config.colNumbers,
+                          rowNumbers: config.rowNumbers,
+                          numbersLocked: config.numbersLocked,
+                          squares: cellSnapshots,
+                        })
+                      : null;
+                  const isUnavailable =
+                    pairEval !== null &&
+                    pairEval.status !== 'open' &&
+                    pairEval.status !== 'relocate_standard';
 
-                {gridRows.map((rowCells, r) => (
-                  <div key={`picker-row-${r}`} className="contents">
-                    <div className="flex items-center justify-center font-mono text-[11px] font-bold text-field-900">
-                      {config.rowNumbers ? config.rowNumbers[r] : `R${r + 1}`}
-                    </div>
-                    {rowCells.map((cell) => {
-                      const taken = cell.supporterId !== null;
-                      const picked =
-                        selectedCell?.rowIndex === cell.rowIndex &&
-                        selectedCell?.colIndex === cell.colIndex;
-                      return (
-                        <button
-                          key={`pick-${cell.id}`}
-                          type="button"
-                          disabled={taken}
-                          onClick={() =>
-                            setSelectedCell({ rowIndex: cell.rowIndex, colIndex: cell.colIndex })
-                          }
-                          title={
-                            taken
-                              ? `Taken by ${cell.supporterName}`
-                              : `Pick Row ${cell.rowIndex + 1}, Col ${cell.colIndex + 1}`
-                          }
-                          className={`h-9 rounded text-[10px] font-mono font-semibold transition-colors flex items-center justify-center ${
-                            picked
-                              ? 'bg-gold-500 text-field-950 ring-2 ring-field-800 cursor-pointer'
-                              : taken
-                                ? 'bg-hairline/70 text-ink-muted/60 cursor-not-allowed'
-                                : 'bg-white border border-hairline text-ink hover:border-gold-500 hover:bg-gold-50 cursor-pointer'
-                          }`}
-                        >
-                          {picked ? (
-                            <Check className="w-3.5 h-3.5" />
-                          ) : taken && cell.supporterName ? (
-                            getInitials(cell.supporterName)
-                          ) : (
-                            '·'
-                          )}
-                        </button>
-                      );
-                    })}
-                  </div>
-                ))}
+                  return (
+                    <button
+                      key={`team-a-digit-${d}`}
+                      type="button"
+                      onClick={() => setTeamADigit(d)}
+                      aria-pressed={isSelected}
+                      title={
+                        isUnavailable && pairEval?.ownerName
+                          ? `${config.teamAName} _${d} / ${config.teamBName} _${teamBDigit} unavailable (${pairEval.ownerName})`
+                          : isRevealed
+                            ? `${config.teamAName} _${d} (already revealed on grid)`
+                            : `${config.teamAName} _${d}`
+                      }
+                      className={`min-h-[44px] rounded-lg font-mono text-sm font-bold tabular-nums transition-all cursor-pointer flex flex-col items-center justify-center border ${
+                        isSelected
+                          ? 'bg-gold-500 text-field-950 border-gold-600 ring-2 ring-field-800/30 dark:ring-gold-400/50'
+                          : isUnavailable
+                            ? 'bg-surface/40 border-hairline text-ink-muted/45 line-through'
+                            : isRevealed
+                              ? 'bg-gold-50 dark:bg-[#2a2310] border-gold-500/60 text-ink hover:border-gold-500'
+                              : 'bg-surface border-hairline text-ink hover:border-field-800 dark:hover:border-gold-400'
+                      }`}
+                    >
+                      <span>_{d}</span>
+                    </button>
+                  );
+                })}
               </div>
             </div>
+
+            {/* Team B 0-9 Picker */}
+            <div>
+              <div className="flex items-center justify-between text-xs mb-2">
+                <span className="font-semibold text-ink">
+                  {config.teamBName} Last Digit <span className="text-ink-muted font-normal">(Rows)</span>
+                </span>
+                {teamBDigit !== null && (
+                  <span className="font-mono text-ink-muted">
+                    {revealedRowSet.has(teamBDigit) ? 'Already on grid' : 'Will reveal on random row'}
+                  </span>
+                )}
+              </div>
+              <div className="grid grid-cols-5 sm:grid-cols-10 gap-2">
+                {DIGITS.map((d) => {
+                  const isSelected = teamBDigit === d;
+                  const isRevealed = revealedRowSet.has(d);
+                  const pairEval =
+                    teamADigit !== null
+                      ? evaluateAmericaModePair({
+                          teamADigit,
+                          teamBDigit: d,
+                          colNumbers: config.colNumbers,
+                          rowNumbers: config.rowNumbers,
+                          numbersLocked: config.numbersLocked,
+                          squares: cellSnapshots,
+                        })
+                      : null;
+                  const isUnavailable =
+                    pairEval !== null &&
+                    pairEval.status !== 'open' &&
+                    pairEval.status !== 'relocate_standard';
+
+                  return (
+                    <button
+                      key={`team-b-digit-${d}`}
+                      type="button"
+                      onClick={() => setTeamBDigit(d)}
+                      aria-pressed={isSelected}
+                      title={
+                        isUnavailable && pairEval?.ownerName
+                          ? `${config.teamAName} _${teamADigit} / ${config.teamBName} _${d} unavailable (${pairEval.ownerName})`
+                          : isRevealed
+                            ? `${config.teamBName} _${d} (already revealed on grid)`
+                            : `${config.teamBName} _${d}`
+                      }
+                      className={`min-h-[44px] rounded-lg font-mono text-sm font-bold tabular-nums transition-all cursor-pointer flex flex-col items-center justify-center border ${
+                        isSelected
+                          ? 'bg-gold-500 text-field-950 border-gold-600 ring-2 ring-field-800/30 dark:ring-gold-400/50'
+                          : isUnavailable
+                            ? 'bg-surface/40 border-hairline text-ink-muted/45 line-through'
+                            : isRevealed
+                              ? 'bg-gold-50 dark:bg-[#2a2310] border-gold-500/60 text-ink hover:border-gold-500'
+                              : 'bg-surface border-hairline text-ink hover:border-field-800 dark:hover:border-gold-400'
+                      }`}
+                    >
+                      <span>_{d}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Live Availability Status Preview */}
+            {selectedPairEvaluation && (
+              <div
+                className={`rounded-lg p-3 text-xs leading-relaxed flex items-start gap-2.5 border ${
+                  selectedPairEvaluation.status === 'open'
+                    ? 'bg-field-50 dark:bg-field-900/40 border-field-800/20 dark:border-field-600/40 text-field-900 dark:text-field-300'
+                    : selectedPairEvaluation.status === 'relocate_standard'
+                      ? 'bg-gold-50 dark:bg-[#2a2310] border-gold-500/50 text-ink'
+                      : 'bg-red-50 dark:bg-red-950/50 border-red-200 dark:border-red-800/60 text-red-900 dark:text-red-200'
+                }`}
+              >
+                {selectedPairEvaluation.status === 'open' ? (
+                  <>
+                    <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5 text-field-800 dark:text-field-300" aria-hidden="true" />
+                    <div>
+                      <strong>
+                        {config.teamAName} _{teamADigit} · {config.teamBName} _{teamBDigit} is available.
+                      </strong>{' '}
+                      {selectedPairEvaluation.existingColIndex === null ||
+                      selectedPairEvaluation.existingRowIndex === null
+                        ? 'Unrevealed digit(s) will be randomly assigned to an open column/row and immediately revealed on the public grid.'
+                        : 'Both digits are already on the board and their intersection is open.'}
+                    </div>
+                  </>
+                ) : selectedPairEvaluation.status === 'relocate_standard' ? (
+                  <>
+                    <ArrowRightLeft className="w-4 h-4 shrink-0 mt-0.5 text-gold-600 dark:text-gold-400" aria-hidden="true" />
+                    <div>
+                      <strong>Pre-lock automatic relocation:</strong> That intersection currently holds a random standard square
+                      {selectedPairEvaluation.ownerName ? ` (${selectedPairEvaluation.ownerName})` : ''}. Submitting will move that standard square to another open cell and lock{' '}
+                      <span className="font-mono font-semibold">
+                        _{teamADigit} / _{teamBDigit}
+                      </span>{' '}
+                      for this America Mode buyer.
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-red-700 dark:text-red-300" aria-hidden="true" />
+                    <div>
+                      {selectedPairEvaluation.status === 'taken_america_mode'
+                        ? `Already claimed via America Mode${selectedPairEvaluation.ownerName ? ` by ${selectedPairEvaluation.ownerName}` : ''}. Pick another score combination.`
+                        : selectedPairEvaluation.status === 'taken_locked'
+                          ? `Already claimed${selectedPairEvaluation.ownerName ? ` by ${selectedPairEvaluation.ownerName}` : ''} and axis numbers are locked.`
+                          : 'No open squares remain on the board to complete this assignment.'}
+                    </div>
+                  </>
+                )}
+              </div>
+            )}
+
+            {!selectedPairEvaluation && (
+              <p className="text-xs text-ink-muted flex items-center gap-1.5">
+                <Sparkles className="w-3.5 h-3.5 text-gold-600 dark:text-gold-400 shrink-0" aria-hidden="true" />
+                <span>
+                  Gold-outlined digits are already revealed on the board. Unrevealed digits are placed randomly on open rows/columns.
+                </span>
+              </p>
+            )}
           </div>
         </div>
       )}
@@ -488,7 +691,7 @@ export function AdminPurchaseForm({ overview, onSuccess }: AdminPurchaseFormProp
           onChange={(e) => setNotes(e.target.value)}
           placeholder="e.g. Paid cash at Thursday practice"
           maxLength={240}
-          className="w-full h-11 px-3.5 rounded-lg border border-hairline bg-white text-sm text-ink focus:border-field-800 focus:outline-none"
+          className="w-full h-11 px-3.5 rounded-lg border border-hairline bg-surface text-sm text-ink placeholder:text-ink-muted/65 focus:border-field-800 dark:focus:border-gold-400 focus:outline-none"
         />
       </div>
 
@@ -496,21 +699,24 @@ export function AdminPurchaseForm({ overview, onSuccess }: AdminPurchaseFormProp
       <div className="pt-4 border-t border-hairline flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div className="text-xs sm:text-sm text-ink-muted space-y-0.5">
           <div>
-            Total: <strong className="font-mono text-ink tabular-nums">{formatDollars(financialPreview.paidCents)}</strong>
+            Total:{' '}
+            <strong className="font-mono text-ink tabular-nums">
+              {formatDollars(financialPreview.paidCents)}
+            </strong>
             {' · '}
             Prize Pot:{' '}
-            <strong className="font-mono text-field-800 tabular-nums">
+            <strong className="font-mono text-field-800 dark:text-field-300 tabular-nums">
               {formatDollars(financialPreview.potCents)}
             </strong>
             {' · '}
             Bobcats Net:{' '}
-            <strong className="font-mono text-gold-600 tabular-nums">
+            <strong className="font-mono text-gold-600 dark:text-gold-400 tabular-nums">
               {formatDollars(financialPreview.bobcatsCents)}
             </strong>
           </div>
           {purchaseMode === 'standard' &&
             financialPreview.paidCents > squareCount * config.squarePriceCents && (
-              <div className="text-xs text-field-800">
+              <div className="text-xs text-field-800 dark:text-field-300">
                 Extra {formatDollars(financialPreview.paidCents - squareCount * config.squarePriceCents)} above square price goes 100% to Bobcats.
               </div>
             )}
@@ -518,19 +724,29 @@ export function AdminPurchaseForm({ overview, onSuccess }: AdminPurchaseFormProp
 
         <button
           type="submit"
-          disabled={submitting || stats.squaresRemaining === 0}
-          className="min-h-[46px] px-6 py-2.5 rounded-lg bg-field-800 text-white text-sm font-semibold hover:bg-field-700 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          disabled={
+            submitting ||
+            stats.squaresRemaining === 0 ||
+            (purchaseMode === 'america_mode' &&
+              (teamADigit === null || teamBDigit === null || !pairIsBookable))
+          }
+          className="min-h-[46px] px-6 py-2.5 rounded-lg bg-field-800 dark:bg-field-700 text-white text-sm font-semibold hover:bg-field-700 dark:hover:bg-field-600 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
         >
           {submitting
             ? 'Assigning Squares…'
             : purchaseMode === 'america_mode'
-              ? 'Assign America Mode Square'
+              ? teamADigit !== null && teamBDigit !== null
+                ? `Lock America Mode (_${teamADigit} / _${teamBDigit})`
+                : 'Assign America Mode Square'
               : `Assign ${squareCount} Random Square${squareCount === 1 ? '' : 's'}`}
         </button>
       </div>
 
       {error && (
-        <div role="alert" className="rounded-lg bg-red-50 border border-red-200 px-4 py-3 text-xs sm:text-sm text-red-900">
+        <div
+          role="alert"
+          className="rounded-lg bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-800/60 px-4 py-3 text-xs sm:text-sm text-red-900 dark:text-red-200"
+        >
           {error}
         </div>
       )}

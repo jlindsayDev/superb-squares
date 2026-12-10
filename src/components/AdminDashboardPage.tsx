@@ -6,8 +6,10 @@ import {
   formatSquareCoord,
   formatTimestamp,
 } from '../lib/format.ts';
+import { countRevealedAxisNumbers } from '../shared/americaMode.ts';
 import { AdminPasskeyGate } from './AdminPasskeyGate.tsx';
 import { AdminPurchaseForm } from './AdminPurchaseForm.tsx';
+import { ThemeToggle } from './ThemeToggle.tsx';
 import {
   ArrowLeft,
   Check,
@@ -428,26 +430,28 @@ export function AdminDashboardPage({ onNavigateHome }: AdminDashboardPageProps) 
   return (
     <div className="min-h-screen bg-chalk text-ink flex flex-col">
       {/* Admin Top Bar */}
-      <header className="sticky top-0 z-30 bg-field-900 text-white border-b border-field-950">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 h-14 sm:h-16 flex items-center justify-between gap-6">
+      <header className="sticky top-0 z-30 bg-field-900 dark:bg-field-950 text-white border-b border-field-950 dark:border-hairline">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 h-14 sm:h-16 flex items-center justify-between gap-4 sm:gap-6">
           <div className="font-display text-xl sm:text-2xl font-bold tracking-tight whitespace-nowrap shrink-0">
             Bobcats Admin
           </div>
 
-          <div className="flex items-center gap-3 sm:gap-5 shrink-0">
+          <div className="flex items-center gap-2.5 sm:gap-4 shrink-0">
             <button
               type="button"
               onClick={onNavigateHome}
               className="text-xs sm:text-sm font-medium text-white/80 hover:text-white transition-colors inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer min-h-[40px]"
             >
               <ArrowLeft className="w-4 h-4" aria-hidden="true" />
-              <span>Public Board</span>
+              <span className="hidden xs:inline sm:inline">Public Board</span>
             </button>
+
+            <ThemeToggle variant="headerDark" />
 
             <button
               type="button"
               onClick={() => void handleLogout()}
-              className="min-h-[38px] px-3.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-xs sm:text-sm font-semibold text-white transition-colors inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+              className="min-h-[40px] px-3.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-xs sm:text-sm font-semibold text-white transition-colors inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
             >
               <LogOut className="w-3.5 h-3.5" aria-hidden="true" />
               <span>Sign Out</span>
@@ -461,16 +465,16 @@ export function AdminDashboardPage({ onNavigateHome }: AdminDashboardPageProps) 
         {toast && (
           <div
             role="status"
-            className="rounded-xl bg-field-50 border border-field-800/25 px-4 py-3 text-sm text-field-900 flex items-center gap-2.5"
+            className="rounded-xl bg-field-50 dark:bg-field-900/45 border border-field-800/25 dark:border-field-600/45 px-4 py-3 text-sm text-field-900 dark:text-field-300 flex items-center gap-2.5"
           >
-            <CheckCircle2 className="w-4 h-4 text-field-800 shrink-0" aria-hidden="true" />
+            <CheckCircle2 className="w-4 h-4 text-field-800 dark:text-field-300 shrink-0" aria-hidden="true" />
             <span>{toast}</span>
           </div>
         )}
         {errorBanner && (
           <div
             role="alert"
-            className="rounded-xl bg-red-50 border border-red-200 px-4 py-3 text-sm text-red-900"
+            className="rounded-xl bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-800/60 px-4 py-3 text-sm text-red-900 dark:text-red-200"
           >
             {errorBanner}
           </div>
@@ -479,7 +483,7 @@ export function AdminDashboardPage({ onNavigateHome }: AdminDashboardPageProps) 
         {loading && !overview ? (
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5" aria-busy="true">
             {[0, 1, 2, 3].map((i) => (
-              <div key={i} className="h-28 rounded-xl bg-white border border-hairline animate-pulse" />
+              <div key={i} className="h-28 rounded-xl bg-surface border border-hairline animate-pulse" />
             ))}
           </div>
         ) : overview ? (
@@ -491,13 +495,18 @@ export function AdminDashboardPage({ onNavigateHome }: AdminDashboardPageProps) 
                 {overview.config.teamAName} vs. {overview.config.teamBName}
               </span>
               <span className="font-mono tabular-nums">
-                {overview.config.numbersLocked ? 'Axis numbers locked' : 'Axis numbers unlocked'}
+                {overview.config.numbersLocked
+                  ? 'Axis numbers locked'
+                  : countRevealedAxisNumbers(overview.config.colNumbers) > 0 ||
+                      countRevealedAxisNumbers(overview.config.rowNumbers) > 0
+                    ? `${countRevealedAxisNumbers(overview.config.colNumbers)}/10 cols · ${countRevealedAxisNumbers(overview.config.rowNumbers)}/10 rows revealed`
+                    : 'Axis numbers unlocked'}
               </span>
             </div>
 
             {/* Financial Summary Strip (Pot + Organizer Net) */}
             <section aria-label="Fundraiser Financials" className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
-              <div className="rounded-xl bg-white border border-hairline p-4">
+              <div className="rounded-xl bg-surface border border-hairline p-4">
                 <div className="text-xs text-ink-muted">Total Collected</div>
                 <div className="font-mono text-2xl sm:text-3xl font-bold text-ink tabular-nums mt-1">
                   {formatExactDollars(overview.stats.totalCollectedCents)}
@@ -507,9 +516,9 @@ export function AdminDashboardPage({ onNavigateHome }: AdminDashboardPageProps) 
                 </div>
               </div>
 
-              <div className="rounded-xl bg-white border border-hairline p-4">
+              <div className="rounded-xl bg-surface border border-hairline p-4">
                 <div className="text-xs text-ink-muted">Current Prize Pot</div>
-                <div className="font-mono text-2xl sm:text-3xl font-bold text-field-800 tabular-nums mt-1">
+                <div className="font-mono text-2xl sm:text-3xl font-bold text-field-800 dark:text-field-300 tabular-nums mt-1">
                   {formatExactDollars(overview.stats.prizePotCents)}
                 </div>
                 <div className="text-xs text-ink-muted mt-1">
@@ -517,9 +526,9 @@ export function AdminDashboardPage({ onNavigateHome }: AdminDashboardPageProps) 
                 </div>
               </div>
 
-              <div className="rounded-xl bg-white border border-hairline p-4">
+              <div className="rounded-xl bg-surface border border-hairline p-4">
                 <div className="text-xs text-ink-muted">Bobcats Organizer Profit</div>
-                <div className="font-mono text-2xl sm:text-3xl font-bold text-gold-600 tabular-nums mt-1">
+                <div className="font-mono text-2xl sm:text-3xl font-bold text-gold-600 dark:text-gold-400 tabular-nums mt-1">
                   {formatExactDollars(overview.stats.organizerNetCents)}
                 </div>
                 <div className="text-xs text-ink-muted mt-1">
@@ -527,7 +536,7 @@ export function AdminDashboardPage({ onNavigateHome }: AdminDashboardPageProps) 
                 </div>
               </div>
 
-              <div className="rounded-xl bg-white border border-hairline p-4">
+              <div className="rounded-xl bg-surface border border-hairline p-4">
                 <div className="text-xs text-ink-muted">Squares Sold</div>
                 <div className="font-mono text-2xl sm:text-3xl font-bold text-ink tabular-nums mt-1">
                   {overview.stats.squaresSold}
@@ -543,7 +552,7 @@ export function AdminDashboardPage({ onNavigateHome }: AdminDashboardPageProps) 
             <div
               role="tablist"
               aria-label="Organizer control sections"
-              className="flex items-center gap-1 p-1 rounded-xl bg-white border border-hairline overflow-x-auto"
+              className="flex items-center gap-1 p-1 rounded-xl bg-surface border border-hairline overflow-x-auto"
             >
               {(
                 [
@@ -561,7 +570,7 @@ export function AdminDashboardPage({ onNavigateHome }: AdminDashboardPageProps) 
                   onClick={() => setActiveTab(tab.id)}
                   className={`min-h-[42px] px-4 py-2 rounded-lg text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                     activeTab === tab.id
-                      ? 'bg-field-800 text-white'
+                      ? 'bg-field-800 dark:bg-field-700 text-white'
                       : 'text-ink-muted hover:text-ink hover:bg-chalk'
                   }`}
                 >
@@ -587,7 +596,7 @@ export function AdminDashboardPage({ onNavigateHome }: AdminDashboardPageProps) 
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
                 <form
                   onSubmit={handleSaveScores}
-                  className="lg:col-span-7 rounded-xl bg-white border border-hairline p-5 sm:p-6 space-y-5"
+                  className="lg:col-span-7 rounded-xl bg-surface border border-hairline p-5 sm:p-6 space-y-5"
                 >
                   <div className="pb-4 border-b border-hairline">
                     <h2 className="font-display text-2xl font-bold text-ink">
@@ -604,7 +613,7 @@ export function AdminDashboardPage({ onNavigateHome }: AdminDashboardPageProps) 
                       return (
                         <div
                           key={q.quarter}
-                          className="rounded-lg border border-hairline p-4 grid grid-cols-1 sm:grid-cols-12 gap-3 items-center"
+                          className="rounded-lg border border-hairline bg-chalk/40 p-4 grid grid-cols-1 sm:grid-cols-12 gap-3 items-center"
                         >
                           <div className="sm:col-span-4">
                             <div className="text-sm font-semibold text-ink">{q.label}</div>
@@ -612,7 +621,7 @@ export function AdminDashboardPage({ onNavigateHome }: AdminDashboardPageProps) 
                               {q.payoutPercent}% · {formatDollars(q.prizeCents)} prize
                             </div>
                             {q.winningSquare?.supporterName && (
-                              <div className="text-xs text-field-800 font-semibold mt-1">
+                              <div className="text-xs text-field-800 dark:text-field-300 font-semibold mt-1">
                                 Current Winner: {q.winningSquare.supporterName}
                               </div>
                             )}
@@ -634,7 +643,7 @@ export function AdminDashboardPage({ onNavigateHome }: AdminDashboardPageProps) 
                                 }))
                               }
                               placeholder="—"
-                              className="w-full h-11 px-3 rounded-lg border border-hairline bg-white font-mono text-sm text-ink tabular-nums focus:border-field-800 focus:outline-none"
+                              className="w-full h-11 px-3 rounded-lg border border-hairline bg-surface font-mono text-sm text-ink tabular-nums focus:border-field-800 dark:focus:border-gold-400 focus:outline-none"
                             />
                           </div>
 
@@ -654,7 +663,7 @@ export function AdminDashboardPage({ onNavigateHome }: AdminDashboardPageProps) 
                                 }))
                               }
                               placeholder="—"
-                              className="w-full h-11 px-3 rounded-lg border border-hairline bg-white font-mono text-sm text-ink tabular-nums focus:border-field-800 focus:outline-none"
+                              className="w-full h-11 px-3 rounded-lg border border-hairline bg-surface font-mono text-sm text-ink tabular-nums focus:border-field-800 dark:focus:border-gold-400 focus:outline-none"
                             />
                           </div>
 
@@ -672,7 +681,7 @@ export function AdminDashboardPage({ onNavigateHome }: AdminDashboardPageProps) 
                                     },
                                   }))
                                 }
-                                className="w-4 h-4 accent-field-800"
+                                className="w-4 h-4 accent-field-800 dark:accent-gold-400"
                               />
                               <span>Final</span>
                             </label>
@@ -686,7 +695,7 @@ export function AdminDashboardPage({ onNavigateHome }: AdminDashboardPageProps) 
                     <button
                       type="submit"
                       disabled={savingScores}
-                      className="min-h-[46px] px-6 py-2.5 rounded-lg bg-field-800 text-white text-sm font-semibold hover:bg-field-700 disabled:opacity-50 transition-colors cursor-pointer"
+                      className="min-h-[46px] px-6 py-2.5 rounded-lg bg-field-800 dark:bg-field-700 text-white text-sm font-semibold hover:bg-field-700 dark:hover:bg-field-600 disabled:opacity-50 transition-colors cursor-pointer"
                     >
                       {savingScores ? 'Saving Scores…' : 'Save Quarter Scores'}
                     </button>
@@ -694,103 +703,132 @@ export function AdminDashboardPage({ onNavigateHome }: AdminDashboardPageProps) 
                 </form>
 
                 {/* Randomize & Lock 0–9 Numbers Card */}
-                <div className="lg:col-span-5 rounded-xl bg-white border border-hairline p-5 sm:p-6 flex flex-col justify-between space-y-5">
-                  <div>
-                    <div className="flex items-center justify-between gap-2 pb-4 border-b border-hairline">
-                      <h2 className="font-display text-2xl font-bold text-ink">
-                        0–9 Axis Numbers
-                      </h2>
-                      <span className="font-mono text-xs font-semibold text-field-800 inline-flex items-center gap-1">
-                        <Lock className="w-3.5 h-3.5" aria-hidden="true" />
-                        <span>{overview.config.numbersLocked ? 'Locked' : 'Unlocked'}</span>
-                      </span>
-                    </div>
-
-                    <p className="text-xs sm:text-sm text-ink-muted mt-4 leading-relaxed">
-                      Once squares are filled (or right before kickoff), draw and permanently lock random 0–9 digits for both teams. Uses server-side cryptographic shuffling for a fair draw.
-                    </p>
-
-                    <div className="mt-5 space-y-4">
+                {(() => {
+                  const pinnedCols = countRevealedAxisNumbers(overview.config.colNumbers);
+                  const pinnedRows = countRevealedAxisNumbers(overview.config.rowNumbers);
+                  const hasPinned = !overview.config.numbersLocked && (pinnedCols > 0 || pinnedRows > 0);
+                  return (
+                    <div className="lg:col-span-5 rounded-xl bg-surface border border-hairline p-5 sm:p-6 flex flex-col justify-between space-y-5">
                       <div>
-                        <div className="text-xs font-semibold text-ink mb-1.5">
-                          {overview.config.teamAName} (Columns)
+                        <div className="flex items-center justify-between gap-2 pb-4 border-b border-hairline">
+                          <h2 className="font-display text-2xl font-bold text-ink">
+                            0–9 Axis Numbers
+                          </h2>
+                          <span className="font-mono text-xs font-semibold text-field-800 dark:text-field-300 inline-flex items-center gap-1">
+                            <Lock className="w-3.5 h-3.5" aria-hidden="true" />
+                            <span>{overview.config.numbersLocked ? 'Locked' : 'Unlocked'}</span>
+                          </span>
                         </div>
-                        <div className="grid grid-cols-10 gap-1">
-                          {Array.from({ length: 10 }, (_, idx) => (
-                            <div
-                              key={`a-num-${idx}`}
-                              className="h-9 rounded-md border border-hairline bg-chalk flex items-center justify-center font-mono text-sm font-bold text-field-900 tabular-nums"
-                            >
-                              {overview.config.colNumbers ? overview.config.colNumbers[idx] : '?'}
-                            </div>
-                          ))}
-                        </div>
-                      </div>
 
-                      <div>
-                        <div className="text-xs font-semibold text-ink mb-1.5">
-                          {overview.config.teamBName} (Rows)
-                        </div>
-                        <div className="grid grid-cols-10 gap-1">
-                          {Array.from({ length: 10 }, (_, idx) => (
-                            <div
-                              key={`b-num-${idx}`}
-                              className="h-9 rounded-md border border-hairline bg-chalk flex items-center justify-center font-mono text-sm font-bold text-field-900 tabular-nums"
-                            >
-                              {overview.config.rowNumbers ? overview.config.rowNumbers[idx] : '?'}
-                            </div>
-                          ))}
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className="pt-4 border-t border-hairline">
-                    {overview.config.numbersLocked ? (
-                      <p className="text-xs text-field-800 font-medium">
-                        Axis numbers are permanently locked for this game. Quarter winners now highlight automatically on the public grid.
-                      </p>
-                    ) : !confirmLockNumbers ? (
-                      <button
-                        type="button"
-                        onClick={() => setConfirmLockNumbers(true)}
-                        className="w-full min-h-[46px] px-4 py-2.5 rounded-lg bg-gold-500 text-field-950 text-sm font-bold hover:bg-gold-400 transition-colors inline-flex items-center justify-center gap-2 cursor-pointer"
-                      >
-                        <Shuffle className="w-4 h-4" aria-hidden="true" />
-                        <span>Randomize &amp; Lock 0–9 Numbers</span>
-                      </button>
-                    ) : (
-                      <div className="rounded-lg bg-gold-50 border border-gold-500 p-4 space-y-3">
-                        <p className="text-xs text-ink font-medium">
-                          Confirm lock? Once drawn, the 0–9 numbers are visible to everyone and cannot be reshuffled unless you reset the entire board.
+                        <p className="text-xs sm:text-sm text-ink-muted mt-4 leading-relaxed">
+                          {hasPinned
+                            ? `${pinnedCols} ${overview.config.teamAName} and ${pinnedRows} ${overview.config.teamBName} digit(s) already revealed by America Mode will stay pinned in place. Locking cryptographically shuffles the remaining unused 0–9 digits into the ? slots.`
+                            : 'Once squares are filled (or right before kickoff), draw and permanently lock random 0–9 digits for both teams. Any America Mode digits revealed beforehand stay pinned in place.'}
                         </p>
-                        <div className="flex items-center gap-2">
-                          <button
-                            type="button"
-                            onClick={() => void handleRandomizeNumbers()}
-                            disabled={lockingNumbers}
-                            className="flex-1 min-h-[42px] px-3 py-2 rounded-lg bg-field-800 text-white text-xs font-semibold hover:bg-field-700 cursor-pointer"
-                          >
-                            {lockingNumbers ? 'Drawing…' : 'Confirm Draw & Lock'}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setConfirmLockNumbers(false)}
-                            className="min-h-[42px] px-3 py-2 rounded-lg bg-white border border-hairline text-xs font-semibold text-ink hover:bg-chalk cursor-pointer"
-                          >
-                            Cancel
-                          </button>
+
+                        <div className="mt-5 space-y-4">
+                          <div>
+                            <div className="text-xs font-semibold text-ink mb-1.5">
+                              {overview.config.teamAName} (Columns)
+                            </div>
+                            <div className="grid grid-cols-10 gap-1">
+                              {Array.from({ length: 10 }, (_, idx) => {
+                                const digit = overview.config.colNumbers?.[idx] ?? null;
+                                const isPreLockPinned = !overview.config.numbersLocked && digit !== null;
+                                return (
+                                  <div
+                                    key={`a-num-${idx}`}
+                                    className={`h-9 rounded-md border flex items-center justify-center font-mono text-sm font-bold tabular-nums ${
+                                      isPreLockPinned
+                                        ? 'border-gold-500/60 bg-gold-100 dark:bg-[#342a10] text-gold-600 dark:text-gold-300'
+                                        : 'border-hairline bg-chalk text-field-900 dark:text-field-300'
+                                    }`}
+                                  >
+                                    {digit !== null ? digit : '?'}
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          </div>
+
+                          <div>
+                            <div className="text-xs font-semibold text-ink mb-1.5">
+                              {overview.config.teamBName} (Rows)
+                            </div>
+                            <div className="grid grid-cols-10 gap-1">
+                              {Array.from({ length: 10 }, (_, idx) => {
+                                const digit = overview.config.rowNumbers?.[idx] ?? null;
+                                const isPreLockPinned = !overview.config.numbersLocked && digit !== null;
+                                return (
+                                  <div
+                                    key={`b-num-${idx}`}
+                                    className={`h-9 rounded-md border flex items-center justify-center font-mono text-sm font-bold tabular-nums ${
+                                      isPreLockPinned
+                                        ? 'border-gold-500/60 bg-gold-100 dark:bg-[#342a10] text-gold-600 dark:text-gold-300'
+                                        : 'border-hairline bg-chalk text-field-900 dark:text-field-300'
+                                    }`}
+                                  >
+                                    {digit !== null ? digit : '?'}
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          </div>
                         </div>
                       </div>
-                    )}
-                  </div>
-                </div>
+
+                      <div className="pt-4 border-t border-hairline">
+                        {overview.config.numbersLocked ? (
+                          <p className="text-xs text-field-800 dark:text-field-300 font-medium">
+                            Axis numbers are permanently locked for this game. Quarter winners now highlight automatically on the public grid.
+                          </p>
+                        ) : !confirmLockNumbers ? (
+                          <button
+                            type="button"
+                            onClick={() => setConfirmLockNumbers(true)}
+                            className="w-full min-h-[46px] px-4 py-2.5 rounded-lg bg-gold-500 text-field-950 text-sm font-bold hover:bg-gold-400 transition-colors inline-flex items-center justify-center gap-2 cursor-pointer"
+                          >
+                            <Shuffle className="w-4 h-4" aria-hidden="true" />
+                            <span>
+                              {hasPinned
+                                ? 'Randomize & Lock Remaining Numbers'
+                                : 'Randomize & Lock 0–9 Numbers'}
+                            </span>
+                          </button>
+                        ) : (
+                          <div className="rounded-lg bg-gold-50 dark:bg-[#2a2310] border border-gold-500 p-4 space-y-3">
+                            <p className="text-xs text-ink font-medium">
+                              Confirm lock? {hasPinned ? 'Revealed America Mode digits stay fixed and all remaining ? slots will be filled permanently.' : 'Once drawn, all 0–9 numbers are visible to everyone and cannot be reshuffled unless you reset the board.'}
+                            </p>
+                            <div className="flex items-center gap-2">
+                              <button
+                                type="button"
+                                onClick={() => void handleRandomizeNumbers()}
+                                disabled={lockingNumbers}
+                                className="flex-1 min-h-[42px] px-3 py-2 rounded-lg bg-field-800 dark:bg-field-700 text-white text-xs font-semibold hover:bg-field-700 dark:hover:bg-field-600 cursor-pointer"
+                              >
+                                {lockingNumbers ? 'Drawing…' : 'Confirm Draw & Lock'}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmLockNumbers(false)}
+                                className="min-h-[42px] px-3 py-2 rounded-lg bg-surface border border-hairline text-xs font-semibold text-ink hover:bg-chalk cursor-pointer"
+                              >
+                                Cancel
+                              </button>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })()}
               </div>
             )}
 
             {/* TAB 3: Past Transactions Ledger */}
             {activeTab === 'transactions' && (
-              <div className="rounded-xl bg-white border border-hairline overflow-hidden">
+              <div className="rounded-xl bg-surface border border-hairline overflow-hidden">
                 <div className="p-5 sm:p-6 border-b border-hairline flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <div>
                     <h2 className="font-display text-2xl font-bold text-ink">
@@ -812,7 +850,7 @@ export function AdminDashboardPage({ onNavigateHome }: AdminDashboardPageProps) 
                         value={txSearch}
                         onChange={(e) => setTxSearch(e.target.value)}
                         placeholder="Search supporter or note…"
-                        className="w-full h-10 pl-9 pr-3 rounded-lg border border-hairline bg-white text-xs sm:text-sm text-ink focus:border-field-800 focus:outline-none"
+                        className="w-full h-10 pl-9 pr-3 rounded-lg border border-hairline bg-surface text-xs sm:text-sm text-ink placeholder:text-ink-muted/65 focus:border-field-800 dark:focus:border-gold-400 focus:outline-none"
                       />
                     </div>
 
@@ -822,7 +860,7 @@ export function AdminDashboardPage({ onNavigateHome }: AdminDashboardPageProps) 
                         setTxModeFilter(e.target.value as 'all' | 'standard' | 'america_mode')
                       }
                       aria-label="Filter transactions by mode"
-                      className="h-10 px-3 rounded-lg border border-hairline bg-white text-xs sm:text-sm text-ink focus:border-field-800 focus:outline-none"
+                      className="h-10 px-3 rounded-lg border border-hairline bg-surface text-xs sm:text-sm text-ink focus:border-field-800 dark:focus:border-gold-400 focus:outline-none"
                     >
                       <option value="all">All Modes</option>
                       <option value="standard">Standard Random</option>
@@ -851,7 +889,7 @@ export function AdminDashboardPage({ onNavigateHome }: AdminDashboardPageProps) 
                       </thead>
                       <tbody className="divide-y divide-hairline">
                         {filteredTransactions.map((tx) => (
-                          <tr key={tx.id} className="hover:bg-chalk/40">
+                          <tr key={tx.id} className="hover:bg-chalk/50">
                             <td className="py-3.5 pl-5 pr-3 font-mono text-xs text-ink-muted whitespace-nowrap tabular-nums">
                               {formatTimestamp(tx.createdAt)}
                             </td>
@@ -868,8 +906,8 @@ export function AdminDashboardPage({ onNavigateHome }: AdminDashboardPageProps) 
                               <div
                                 className={`text-xs font-semibold ${
                                   tx.purchaseMode === 'america_mode'
-                                    ? 'text-gold-600'
-                                    : 'text-field-800'
+                                    ? 'text-gold-600 dark:text-gold-400'
+                                    : 'text-field-800 dark:text-field-300'
                                 }`}
                               >
                                 {tx.purchaseMode === 'america_mode'
@@ -895,10 +933,10 @@ export function AdminDashboardPage({ onNavigateHome }: AdminDashboardPageProps) 
                             <td className="py-3.5 px-3 text-right font-mono font-semibold text-ink tabular-nums whitespace-nowrap">
                               {formatExactDollars(tx.amountPaidCents)}
                             </td>
-                            <td className="py-3.5 px-3 text-right font-mono text-field-800 tabular-nums whitespace-nowrap">
+                            <td className="py-3.5 px-3 text-right font-mono text-field-800 dark:text-field-300 tabular-nums whitespace-nowrap">
                               {formatExactDollars(tx.potCents)}
                             </td>
-                            <td className="py-3.5 pl-3 pr-5 text-right font-mono font-semibold text-gold-600 tabular-nums whitespace-nowrap">
+                            <td className="py-3.5 pl-3 pr-5 text-right font-mono font-semibold text-gold-600 dark:text-gold-400 tabular-nums whitespace-nowrap">
                               {formatExactDollars(tx.organizerCents)}
                             </td>
                           </tr>
@@ -915,7 +953,7 @@ export function AdminDashboardPage({ onNavigateHome }: AdminDashboardPageProps) 
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
                 <form
                   onSubmit={handleSaveSettings}
-                  className="lg:col-span-7 rounded-xl bg-white border border-hairline p-5 sm:p-6 space-y-5"
+                  className="lg:col-span-7 rounded-xl bg-surface border border-hairline p-5 sm:p-6 space-y-5"
                 >
                   <div className="pb-4 border-b border-hairline">
                     <h2 className="font-display text-2xl font-bold text-ink">
@@ -937,7 +975,7 @@ export function AdminDashboardPage({ onNavigateHome }: AdminDashboardPageProps) 
                         onChange={(e) =>
                           setSettingsDraft((s) => ({ ...s, teamAName: e.target.value }))
                         }
-                        className="w-full h-11 px-3.5 rounded-lg border border-hairline bg-white text-sm text-ink focus:border-field-800 focus:outline-none"
+                        className="w-full h-11 px-3.5 rounded-lg border border-hairline bg-surface text-sm text-ink focus:border-field-800 dark:focus:border-gold-400 focus:outline-none"
                       />
                     </div>
                     <div>
@@ -950,7 +988,7 @@ export function AdminDashboardPage({ onNavigateHome }: AdminDashboardPageProps) 
                         onChange={(e) =>
                           setSettingsDraft((s) => ({ ...s, teamBName: e.target.value }))
                         }
-                        className="w-full h-11 px-3.5 rounded-lg border border-hairline bg-white text-sm text-ink focus:border-field-800 focus:outline-none"
+                        className="w-full h-11 px-3.5 rounded-lg border border-hairline bg-surface text-sm text-ink focus:border-field-800 dark:focus:border-gold-400 focus:outline-none"
                       />
                     </div>
 
@@ -966,7 +1004,7 @@ export function AdminDashboardPage({ onNavigateHome }: AdminDashboardPageProps) 
                         onChange={(e) =>
                           setSettingsDraft((s) => ({ ...s, squarePriceDollars: e.target.value }))
                         }
-                        className="w-full h-11 px-3.5 rounded-lg border border-hairline bg-white font-mono text-sm text-ink tabular-nums focus:border-field-800 focus:outline-none"
+                        className="w-full h-11 px-3.5 rounded-lg border border-hairline bg-surface font-mono text-sm text-ink tabular-nums focus:border-field-800 dark:focus:border-gold-400 focus:outline-none"
                       />
                     </div>
 
@@ -985,7 +1023,7 @@ export function AdminDashboardPage({ onNavigateHome }: AdminDashboardPageProps) 
                             americaModePriceDollars: e.target.value,
                           }))
                         }
-                        className="w-full h-11 px-3.5 rounded-lg border border-hairline bg-white font-mono text-sm text-ink tabular-nums focus:border-field-800 focus:outline-none"
+                        className="w-full h-11 px-3.5 rounded-lg border border-hairline bg-surface font-mono text-sm text-ink tabular-nums focus:border-field-800 dark:focus:border-gold-400 focus:outline-none"
                       />
                     </div>
 
@@ -1001,7 +1039,7 @@ export function AdminDashboardPage({ onNavigateHome }: AdminDashboardPageProps) 
                         onChange={(e) =>
                           setSettingsDraft((s) => ({ ...s, potSplitPercent: e.target.value }))
                         }
-                        className="w-full h-11 px-3.5 rounded-lg border border-hairline bg-white font-mono text-sm text-ink tabular-nums focus:border-field-800 focus:outline-none"
+                        className="w-full h-11 px-3.5 rounded-lg border border-hairline bg-surface font-mono text-sm text-ink tabular-nums focus:border-field-800 dark:focus:border-gold-400 focus:outline-none"
                       />
                     </div>
 
@@ -1015,7 +1053,7 @@ export function AdminDashboardPage({ onNavigateHome }: AdminDashboardPageProps) 
                         onChange={(e) =>
                           setSettingsDraft((s) => ({ ...s, venmoHandle: e.target.value }))
                         }
-                        className="w-full h-11 px-3.5 rounded-lg border border-hairline bg-white font-mono text-sm text-ink focus:border-field-800 focus:outline-none"
+                        className="w-full h-11 px-3.5 rounded-lg border border-hairline bg-surface font-mono text-sm text-ink focus:border-field-800 dark:focus:border-gold-400 focus:outline-none"
                       />
                     </div>
 
@@ -1030,7 +1068,7 @@ export function AdminDashboardPage({ onNavigateHome }: AdminDashboardPageProps) 
                           setSettingsDraft((s) => ({ ...s, venmoUrl: e.target.value }))
                         }
                         placeholder="https://venmo.com/u/YourHandle"
-                        className="w-full h-11 px-3.5 rounded-lg border border-hairline bg-white text-sm text-ink focus:border-field-800 focus:outline-none"
+                        className="w-full h-11 px-3.5 rounded-lg border border-hairline bg-surface text-sm text-ink focus:border-field-800 dark:focus:border-gold-400 focus:outline-none"
                       />
                     </div>
 
@@ -1044,7 +1082,7 @@ export function AdminDashboardPage({ onNavigateHome }: AdminDashboardPageProps) 
                         onChange={(e) =>
                           setSettingsDraft((s) => ({ ...s, contactPrimary: e.target.value }))
                         }
-                        className="w-full h-11 px-3.5 rounded-lg border border-hairline bg-white text-sm text-ink focus:border-field-800 focus:outline-none"
+                        className="w-full h-11 px-3.5 rounded-lg border border-hairline bg-surface text-sm text-ink focus:border-field-800 dark:focus:border-gold-400 focus:outline-none"
                       />
                     </div>
 
@@ -1058,7 +1096,7 @@ export function AdminDashboardPage({ onNavigateHome }: AdminDashboardPageProps) 
                         onChange={(e) =>
                           setSettingsDraft((s) => ({ ...s, contactSecondary: e.target.value }))
                         }
-                        className="w-full h-11 px-3.5 rounded-lg border border-hairline bg-white text-sm text-ink focus:border-field-800 focus:outline-none"
+                        className="w-full h-11 px-3.5 rounded-lg border border-hairline bg-surface text-sm text-ink focus:border-field-800 dark:focus:border-gold-400 focus:outline-none"
                       />
                     </div>
                   </div>
@@ -1070,7 +1108,9 @@ export function AdminDashboardPage({ onNavigateHome }: AdminDashboardPageProps) 
                       </span>
                       <span
                         className={`font-mono text-xs font-semibold tabular-nums ${
-                          pctTotal === 100 ? 'text-field-800' : 'text-red-700'
+                          pctTotal === 100
+                            ? 'text-field-800 dark:text-field-300'
+                            : 'text-red-700 dark:text-red-300'
                         }`}
                       >
                         Total: {pctTotal}% {pctTotal !== 100 ? '(must equal 100%)' : ''}
@@ -1095,7 +1135,7 @@ export function AdminDashboardPage({ onNavigateHome }: AdminDashboardPageProps) 
                             onChange={(e) =>
                               setSettingsDraft((s) => ({ ...s, [field]: e.target.value }))
                             }
-                            className="w-full h-10 px-2.5 rounded-lg border border-hairline bg-white font-mono text-sm text-ink tabular-nums focus:border-field-800 focus:outline-none"
+                            className="w-full h-10 px-2.5 rounded-lg border border-hairline bg-surface font-mono text-sm text-ink tabular-nums focus:border-field-800 dark:focus:border-gold-400 focus:outline-none"
                           />
                         </div>
                       ))}
@@ -1106,7 +1146,7 @@ export function AdminDashboardPage({ onNavigateHome }: AdminDashboardPageProps) 
                     <button
                       type="submit"
                       disabled={savingSettings || pctTotal !== 100}
-                      className="min-h-[46px] px-6 py-2.5 rounded-lg bg-field-800 text-white text-sm font-semibold hover:bg-field-700 disabled:opacity-50 transition-colors cursor-pointer"
+                      className="min-h-[46px] px-6 py-2.5 rounded-lg bg-field-800 dark:bg-field-700 text-white text-sm font-semibold hover:bg-field-700 dark:hover:bg-field-600 disabled:opacity-50 transition-colors cursor-pointer"
                     >
                       {savingSettings ? 'Saving…' : 'Save Settings'}
                     </button>
@@ -1115,7 +1155,7 @@ export function AdminDashboardPage({ onNavigateHome }: AdminDashboardPageProps) 
 
                 {/* Right Column: Organizer Passkeys + 1-Tap Invite Link Generator & Board Reset */}
                 <div className="lg:col-span-5 space-y-6">
-                  <div className="rounded-xl bg-white border border-hairline p-5 sm:p-6 space-y-5">
+                  <div className="rounded-xl bg-surface border border-hairline p-5 sm:p-6 space-y-5">
                     <div className="pb-3 border-b border-hairline">
                       <h2 className="font-display text-2xl font-bold text-ink">
                         Organizer Passkeys
@@ -1143,7 +1183,7 @@ export function AdminDashboardPage({ onNavigateHome }: AdminDashboardPageProps) 
                               type="button"
                               onClick={() => void handleDeletePasskey(pk.id)}
                               aria-label={`Remove passkey ${pk.label}`}
-                              className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-lg text-ink-muted hover:text-red-700 hover:bg-red-50 transition-colors cursor-pointer"
+                              className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-lg text-ink-muted hover:text-red-700 dark:hover:text-red-300 hover:bg-red-50 dark:hover:bg-red-950/50 transition-colors cursor-pointer"
                             >
                               <Trash2 className="w-4 h-4" />
                             </button>
@@ -1167,12 +1207,12 @@ export function AdminDashboardPage({ onNavigateHome }: AdminDashboardPageProps) 
                         onChange={(e) => setNewInviteName(e.target.value)}
                         placeholder="e.g. Doug Smith"
                         maxLength={60}
-                        className="w-full h-11 px-3.5 rounded-lg border border-hairline bg-white text-sm text-ink focus:border-field-800 focus:outline-none"
+                        className="w-full h-11 px-3.5 rounded-lg border border-hairline bg-surface text-sm text-ink placeholder:text-ink-muted/65 focus:border-field-800 dark:focus:border-gold-400 focus:outline-none"
                       />
                       <button
                         type="submit"
                         disabled={creatingInvite}
-                        className="w-full min-h-[44px] px-4 py-2 rounded-lg bg-field-800 text-white text-sm font-semibold hover:bg-field-700 disabled:opacity-60 transition-colors inline-flex items-center justify-center gap-2 cursor-pointer"
+                        className="w-full min-h-[44px] px-4 py-2 rounded-lg bg-field-800 dark:bg-field-700 text-white text-sm font-semibold hover:bg-field-700 dark:hover:bg-field-600 disabled:opacity-60 transition-colors inline-flex items-center justify-center gap-2 cursor-pointer"
                       >
                         <Link2 className="w-4 h-4" aria-hidden="true" />
                         <span>{creatingInvite ? 'Creating Invite Link…' : 'Create Passkey Invite Link'}</span>
@@ -1181,11 +1221,11 @@ export function AdminDashboardPage({ onNavigateHome }: AdminDashboardPageProps) 
 
                     {/* Newly Created Invite Link Box */}
                     {generatedInvite && (
-                      <div className="rounded-xl bg-field-50 border border-field-800/25 p-4 space-y-2.5">
-                        <div className="text-xs font-semibold text-field-900">
+                      <div className="rounded-xl bg-field-50 dark:bg-field-900/40 border border-field-800/25 dark:border-field-600/45 p-4 space-y-2.5">
+                        <div className="text-xs font-semibold text-field-900 dark:text-field-300">
                           One-time invite link for {generatedInvite.label}
                         </div>
-                        <p className="text-xs text-field-900/80 leading-relaxed">
+                        <p className="text-xs text-field-900/80 dark:text-ink-muted leading-relaxed">
                           Text or email this link to {generatedInvite.label}. He just taps it and clicks &ldquo;Create My Passkey.&rdquo; Works once and expires in 7 days.
                         </p>
                         <input
@@ -1194,7 +1234,7 @@ export function AdminDashboardPage({ onNavigateHome }: AdminDashboardPageProps) 
                           value={generatedInvite.url}
                           onFocus={(e) => e.currentTarget.select()}
                           aria-label="Generated passkey invite URL"
-                          className="w-full h-10 px-3 rounded-lg border border-hairline bg-white font-mono text-xs text-ink"
+                          className="w-full h-10 px-3 rounded-lg border border-hairline bg-surface font-mono text-xs text-ink"
                         />
                         <button
                           type="button"
@@ -1238,7 +1278,7 @@ export function AdminDashboardPage({ onNavigateHome }: AdminDashboardPageProps) 
                                 type="button"
                                 onClick={() => void handleRevokeInvite(inv.id)}
                                 aria-label={`Revoke invite for ${inv.label}`}
-                                className="min-h-[36px] px-2.5 rounded-lg text-ink-muted hover:text-red-700 hover:bg-red-50 font-semibold transition-colors cursor-pointer"
+                                className="min-h-[36px] px-2.5 rounded-lg text-ink-muted hover:text-red-700 dark:hover:text-red-300 hover:bg-red-50 dark:hover:bg-red-950/50 font-semibold transition-colors cursor-pointer"
                               >
                                 Revoke
                               </button>
@@ -1250,7 +1290,7 @@ export function AdminDashboardPage({ onNavigateHome }: AdminDashboardPageProps) 
                   </div>
 
                   {/* Start Fresh / Reset Board */}
-                  <div className="rounded-xl bg-white border border-hairline p-5 sm:p-6 space-y-3">
+                  <div className="rounded-xl bg-surface border border-hairline p-5 sm:p-6 space-y-3">
                     <h3 className="font-display text-xl font-bold text-ink">
                       Start Fresh Board
                     </h3>
@@ -1261,14 +1301,14 @@ export function AdminDashboardPage({ onNavigateHome }: AdminDashboardPageProps) 
                       <button
                         type="button"
                         onClick={() => setConfirmResetBoard(true)}
-                        className="min-h-[42px] px-4 py-2 rounded-lg border border-red-200 text-red-800 text-xs font-semibold hover:bg-red-50 transition-colors inline-flex items-center gap-2 cursor-pointer"
+                        className="min-h-[42px] px-4 py-2 rounded-lg border border-red-200 dark:border-red-800/60 text-red-800 dark:text-red-300 text-xs font-semibold hover:bg-red-50 dark:hover:bg-red-950/50 transition-colors inline-flex items-center gap-2 cursor-pointer"
                       >
                         <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
                         <span>Clear Board Data</span>
                       </button>
                     ) : (
-                      <div className="rounded-lg bg-red-50 border border-red-200 p-3.5 space-y-2.5">
-                        <p className="text-xs font-medium text-red-900">
+                      <div className="rounded-lg bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-800/60 p-3.5 space-y-2.5">
+                        <p className="text-xs font-medium text-red-900 dark:text-red-200">
                           Permanently wipe all squares, scores, and transactions?
                         </p>
                         <div className="flex items-center gap-2">
@@ -1283,7 +1323,7 @@ export function AdminDashboardPage({ onNavigateHome }: AdminDashboardPageProps) 
                           <button
                             type="button"
                             onClick={() => setConfirmResetBoard(false)}
-                            className="min-h-[38px] px-3.5 py-1.5 rounded-lg bg-white border border-hairline text-xs font-semibold text-ink cursor-pointer"
+                            className="min-h-[38px] px-3.5 py-1.5 rounded-lg bg-surface border border-hairline text-xs font-semibold text-ink cursor-pointer"
                           >
                             Cancel
                           </button>

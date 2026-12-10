@@ -42,12 +42,35 @@ export function getInitials(fullName: string): string {
 export function formatSquareCoord(
   rowIndex: number,
   colIndex: number,
-  rowNumbers: number[] | null,
-  colNumbers: number[] | null
+  rowNumbers: (number | null)[] | null,
+  colNumbers: (number | null)[] | null
 ): string {
-  const colLabel = colNumbers ? String(colNumbers[colIndex]) : `C${colIndex + 1}`;
-  const rowLabel = rowNumbers ? String(rowNumbers[rowIndex]) : `R${rowIndex + 1}`;
-  return `${colLabel}-${rowLabel}`;
+  const colDigit = colNumbers?.[colIndex] ?? null;
+  const rowDigit = rowNumbers?.[rowIndex] ?? null;
+  if (colDigit !== null || rowDigit !== null) {
+    const colLabel = colDigit !== null ? String(colDigit) : '?';
+    const rowLabel = rowDigit !== null ? String(rowDigit) : '?';
+    return `${colLabel}-${rowLabel}`;
+  }
+  return `C${colIndex + 1}-R${rowIndex + 1}`;
+}
+
+export function formatScoreEndingLabel(
+  teamAName: string,
+  teamBName: string,
+  rowIndex: number,
+  colIndex: number,
+  rowNumbers: (number | null)[] | null,
+  colNumbers: (number | null)[] | null
+): string {
+  const colDigit = colNumbers?.[colIndex] ?? null;
+  const rowDigit = rowNumbers?.[rowIndex] ?? null;
+  if (colDigit !== null || rowDigit !== null) {
+    const aPart = colDigit !== null ? `_${colDigit}` : '?';
+    const bPart = rowDigit !== null ? `_${rowDigit}` : '?';
+    return `${teamAName} ${aPart} · ${teamBName} ${bPart}`;
+  }
+  return `Row ${rowIndex + 1} · Column ${colIndex + 1}`;
 }
 
 export function formatTimestamp(isoOrSqliteUtc: string): string {

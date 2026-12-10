@@ -1,4 +1,5 @@
 import type { BoardConfig, QuarterResult } from '../shared/types.ts';
+import { countRevealedAxisNumbers } from '../shared/americaMode.ts';
 import { formatDollars } from '../lib/format.ts';
 import { Trophy } from 'lucide-react';
 
@@ -15,6 +16,10 @@ export function PublicScoreboard({
   activeQuarter,
   onSelectQuarter,
 }: PublicScoreboardProps) {
+  const revealedCols = countRevealedAxisNumbers(config.colNumbers);
+  const revealedRows = countRevealedAxisNumbers(config.rowNumbers);
+  const hasPartialReveal = !config.numbersLocked && (revealedCols > 0 || revealedRows > 0);
+
   return (
     <section id="scoreboard" aria-labelledby="scoreboard-heading" className="scroll-mt-20">
       <div className="flex flex-wrap items-baseline justify-between gap-2 mb-4">
@@ -27,7 +32,9 @@ export function PublicScoreboard({
         <p className="text-xs sm:text-sm text-ink-muted">
           {config.numbersLocked
             ? 'Numbers locked · Click a quarter to spotlight its square'
-            : 'Axis numbers will be drawn and locked before kickoff'}
+            : hasPartialReveal
+              ? 'America Mode digits revealed early · Remaining digits lock before kickoff'
+              : 'Axis numbers will be drawn and locked before kickoff'}
         </p>
       </div>
 
@@ -45,10 +52,10 @@ export function PublicScoreboard({
               disabled={!hasWinner}
               className={`text-left rounded-xl border p-4 transition-all duration-150 ${
                 isSelected
-                  ? 'border-field-800 bg-field-50 ring-2 ring-field-800/20'
+                  ? 'border-field-800 dark:border-gold-400 bg-field-50 dark:bg-field-900/40 ring-2 ring-field-800/20 dark:ring-gold-400/25'
                   : hasWinner
-                    ? 'border-hairline bg-white hover:border-field-700/50 cursor-pointer'
-                    : 'border-hairline bg-white cursor-default'
+                    ? 'border-hairline bg-surface hover:border-field-700/50 dark:hover:border-field-400/50 cursor-pointer'
+                    : 'border-hairline bg-surface cursor-default'
               }`}
             >
               <div className="flex items-center justify-between gap-2 text-xs text-ink-muted mb-2.5">
@@ -83,7 +90,7 @@ export function PublicScoreboard({
                   <div className="text-sm font-semibold text-ink truncate mt-0.5 flex items-center gap-1.5">
                     {hasWinner && q.winningSquare?.supporterName ? (
                       <>
-                        <Trophy className="w-3.5 h-3.5 text-gold-600 shrink-0" aria-hidden="true" />
+                        <Trophy className="w-3.5 h-3.5 text-gold-600 dark:text-gold-400 shrink-0" aria-hidden="true" />
                         <span className="truncate">{q.winningSquare.supporterName}</span>
                       </>
                     ) : hasWinner ? (
@@ -96,7 +103,7 @@ export function PublicScoreboard({
 
                 <div className="text-right shrink-0">
                   <div className="text-[11px] text-ink-muted">Prize</div>
-                  <div className="font-mono text-base font-bold text-field-800 tabular-nums">
+                  <div className="font-mono text-base font-bold text-field-800 dark:text-field-300 tabular-nums">
                     {formatDollars(q.prizeCents)}
                   </div>
                 </div>

@@ -21,6 +21,13 @@ import type {
   TopSupporter,
   TransactionRecord,
 } from './src/shared/types.ts';
+import {
+  fillRemainingAxisNumbers,
+  isValidDigit,
+  parseAxisNumbersJson,
+  planAmericaModeAssignment,
+  type GridCellSnapshot,
+} from './src/shared/americaMode.ts';
 
 // Minimal Cloudflare Workers D1 / Assets ambient types (avoids conflicts with @types/node)
 interface D1Result<T = Record<string, unknown>> {
@@ -381,8 +388,8 @@ async function getBoardConfig(db: D1Database): Promise<BoardConfig> {
     americaModePriceCents: row.america_mode_price_cents,
     potSplitPercent: row.pot_split_percent,
     numbersLocked: row.numbers_locked === 1,
-    colNumbers: row.col_numbers_json ? (JSON.parse(row.col_numbers_json) as number[]) : null,
-    rowNumbers: row.row_numbers_json ? (JSON.parse(row.row_numbers_json) as number[]) : null,
+    colNumbers: parseAxisNumbersJson(row.col_numbers_json),
+    rowNumbers: parseAxisNumbersJson(row.row_numbers_json),
     venmoHandle: row.venmo_handle,
     venmoUrl: row.venmo_url,
     contactPrimary: row.contact_primary,
@@ -1239,22 +1246,131 @@ export default {
             return json({ error: 'Square count must be a whole number between 1 and 100.' }, 400);
           }
 
-          const targetRow = Number(body.rowIndex);
-          const targetCol = Number(body.colIndex);
+          const teamADigitRaw = body.teamADigit !== undefined ? Number(body.teamADigit) : NaN;
+          const teamBDigitRaw = body.teamBDigit !== undefined ? Number(body.teamBDigit) : NaN;
           if (purchaseMode === 'america_mode') {
-            if (
-              !Number.isInteger(targetRow) ||
-              targetRow < 0 ||
-              targetRow > 9 ||
-              !Number.isInteger(targetCol) ||
-              targetCol < 0 ||
-              targetCol > 9
-            ) {
+            if (!isValidDigit(teamADigitRaw) || !isValidDigit(teamBDigitRaw)) {
               return json(
-                { error: 'Select a valid open square on the 10x10 grid for America Mode.' },
+                {
+                  error: `Select valid last score digits (0–9) for both ${config.teamAName} and ${config.teamBName}.`,
+                },
                 400
               );
             }
+          }
+
+          let chosenSquares: Array<{ id: number; row_index: number; col_index: number }> = [];
+          let americaPlan: ReturnType<typeof planAmericaModeAssignment> | null = null;
+          let revealedDigits: {
+            teamADigit: number;
+            teamBDigit: number;
+            newlyRevealedCol: boolean;
+            newlyRevealedRow: boolean;
+          } | null = null;
+          let relocatedStandardSquare: {
+            supporterName: string | null;
+            from: { rowIndex: number; colIndex: number };
+            to: { rowIndex: number; colIndex: number };
+          } | null = null;
+
+          if (purchaseMode === 'america_mode') {
+            const allSquaresRes = await db
+              .prepare(`
+                SELECT
+                  sq.id,
+                  sq.row_index,
+                  sq.col_index,
+                  sq.supporter_id,
+                  sup.name AS supporter_name,
+                  sq.transaction_id,
+                  sq.purchase_mode,
+                  sq.assigned_at
+                FROM squares sq
+                LEFT JOIN supporters sup ON sup.id = sq.supporter_id
+              `)
+              .all<{
+                id: number;
+                row_index: number;
+                col_index: number;
+                supporter_id: number | null;
+                supporter_name: string | null;
+                transaction_id: number | null;
+                purchase_mode: PurchaseMode | null;
+                assigned_at: string | null;
+              }>();
+
+            const snapshots: GridCellSnapshot[] = allSquaresRes.results.map((sq) => ({
+              id: sq.id,
+              rowIndex: sq.row_index,
+              colIndex: sq.col_index,
+              supporterId: sq.supporter_id,
+              supporterName: sq.supporter_name,
+              transactionId: sq.transaction_id,
+              purchaseMode: sq.purchase_mode,
+              assignedAt: sq.assigned_at,
+            }));
+
+            americaPlan = planAmericaModeAssignment({
+              teamADigit: teamADigitRaw,
+              teamBDigit: teamBDigitRaw,
+              colNumbers: config.colNumbers,
+              rowNumbers: config.rowNumbers,
+              numbersLocked: config.numbersLocked,
+              squares: snapshots,
+              shuffle: cryptoShuffle,
+            });
+
+            if (!americaPlan.ok) {
+              if (americaPlan.code === 'taken_america_mode') {
+                return json(
+                  {
+                    error: americaPlan.ownerName
+                      ? `That score ending was already claimed via America Mode by ${americaPlan.ownerName}.`
+                      : 'That score ending was already claimed via America Mode.',
+                  },
+                  409
+                );
+              }
+              if (americaPlan.code === 'taken_locked') {
+                return json(
+                  {
+                    error: americaPlan.ownerName
+                      ? `That score square is already owned by ${americaPlan.ownerName} and axis numbers are locked.`
+                      : 'That score square is already claimed and axis numbers are locked.',
+                  },
+                  409
+                );
+              }
+              return json(
+                { error: 'No open squares remain on the board for this America Mode score combination.' },
+                409
+              );
+            }
+
+            chosenSquares = [
+              {
+                id: americaPlan.plan.targetCell.id,
+                row_index: americaPlan.plan.targetCell.rowIndex,
+                col_index: americaPlan.plan.targetCell.colIndex,
+              },
+            ];
+            revealedDigits = {
+              teamADigit: americaPlan.plan.teamADigit,
+              teamBDigit: americaPlan.plan.teamBDigit,
+              newlyRevealedCol: americaPlan.plan.newlyRevealedCol,
+              newlyRevealedRow: americaPlan.plan.newlyRevealedRow,
+            };
+          } else {
+            const openRes = await db
+              .prepare('SELECT id, row_index, col_index FROM squares WHERE supporter_id IS NULL')
+              .all<{ id: number; row_index: number; col_index: number }>();
+            if (openRes.results.length < requestedSquareCount) {
+              return json(
+                { error: `Only ${openRes.results.length} open square(s) remain on the grid.` },
+                409
+              );
+            }
+            chosenSquares = cryptoShuffle(openRes.results).slice(0, requestedSquareCount);
           }
 
           let resolvedSupporterId: number;
@@ -1273,32 +1389,6 @@ export default {
               .bind(supporterName.slice(0, 80), supporterContact.slice(0, 120))
               .run();
             resolvedSupporterId = Number(ins.meta.last_row_id);
-          }
-
-          let chosenSquares: Array<{ id: number; row_index: number; col_index: number }> = [];
-          if (purchaseMode === 'america_mode') {
-            const cell = await db
-              .prepare('SELECT id, row_index, col_index, supporter_id FROM squares WHERE row_index = ? AND col_index = ?')
-              .bind(targetRow, targetCol)
-              .first<{ id: number; row_index: number; col_index: number; supporter_id: number | null }>();
-            if (!cell || cell.supporter_id !== null) {
-              return json(
-                { error: 'That square has already been claimed. Please pick another open square.' },
-                409
-              );
-            }
-            chosenSquares = [{ id: cell.id, row_index: cell.row_index, col_index: cell.col_index }];
-          } else {
-            const openRes = await db
-              .prepare('SELECT id, row_index, col_index FROM squares WHERE supporter_id IS NULL')
-              .all<{ id: number; row_index: number; col_index: number }>();
-            if (openRes.results.length < requestedSquareCount) {
-              return json(
-                { error: `Only ${openRes.results.length} open square(s) remain on the grid.` },
-                409
-              );
-            }
-            chosenSquares = cryptoShuffle(openRes.results).slice(0, requestedSquareCount);
           }
 
           let potCents = 0;
@@ -1329,35 +1419,109 @@ export default {
             .run();
           const transactionId = Number(txInsert.meta.last_row_id);
 
-          const assignResults = await db.batch(
-            chosenSquares.map((sq) =>
-              db
-                .prepare(`
-                  UPDATE squares
-                  SET supporter_id = ?, transaction_id = ?, purchase_mode = ?, assigned_at = datetime('now')
-                  WHERE id = ? AND supporter_id IS NULL
-                `)
-                .bind(resolvedSupporterId, transactionId, purchaseMode, sq.id)
-            )
-          );
+          if (purchaseMode === 'america_mode' && americaPlan && americaPlan.ok) {
+            const { plan } = americaPlan;
+            const batchStmts: D1PreparedStatement[] = [];
+            let expectedSquareChanges = 1;
 
-          const assignedCount = assignResults.reduce((acc, r) => acc + (r.meta.changes ?? 0), 0);
-          if (assignedCount !== chosenSquares.length) {
-            // Roll back partial assignment if a concurrent request claimed one of the squares
-            await db.batch([
-              db
-                .prepare(`
-                  UPDATE squares
-                  SET supporter_id = NULL, transaction_id = NULL, purchase_mode = NULL, assigned_at = NULL
-                  WHERE transaction_id = ?
-                `)
-                .bind(transactionId),
-              db.prepare('DELETE FROM transactions WHERE id = ?').bind(transactionId),
-            ]);
-            return json(
-              { error: 'A selected square was just claimed by another request. Please try again.' },
-              409
+            if (plan.relocation) {
+              const { fromCell, toOpenCell } = plan.relocation;
+              expectedSquareChanges = 2;
+              batchStmts.push(
+                db
+                  .prepare(`
+                    UPDATE squares
+                    SET supporter_id = ?, transaction_id = ?, purchase_mode = ?, assigned_at = ?
+                    WHERE id = ? AND supporter_id IS NULL
+                  `)
+                  .bind(
+                    fromCell.supporterId,
+                    fromCell.transactionId ?? null,
+                    fromCell.purchaseMode ?? 'standard',
+                    fromCell.assignedAt ?? null,
+                    toOpenCell.id
+                  ),
+                db
+                  .prepare(`
+                    UPDATE squares
+                    SET supporter_id = ?, transaction_id = ?, purchase_mode = 'america_mode', assigned_at = datetime('now')
+                    WHERE id = ? AND supporter_id = ? AND purchase_mode = 'standard'
+                  `)
+                  .bind(resolvedSupporterId, transactionId, fromCell.id, fromCell.supporterId)
+              );
+              relocatedStandardSquare = {
+                supporterName: fromCell.supporterName ?? null,
+                from: { rowIndex: fromCell.rowIndex, colIndex: fromCell.colIndex },
+                to: { rowIndex: toOpenCell.rowIndex, colIndex: toOpenCell.colIndex },
+              };
+            } else {
+              batchStmts.push(
+                db
+                  .prepare(`
+                    UPDATE squares
+                    SET supporter_id = ?, transaction_id = ?, purchase_mode = 'america_mode', assigned_at = datetime('now')
+                    WHERE id = ? AND supporter_id IS NULL
+                  `)
+                  .bind(resolvedSupporterId, transactionId, plan.targetCell.id)
+              );
+            }
+
+            if (plan.newlyRevealedCol || plan.newlyRevealedRow) {
+              batchStmts.push(
+                db
+                  .prepare(`
+                    UPDATE board_config
+                    SET col_numbers_json = ?, row_numbers_json = ?, updated_at = datetime('now')
+                    WHERE id = 1
+                  `)
+                  .bind(JSON.stringify(plan.nextColNumbers), JSON.stringify(plan.nextRowNumbers))
+              );
+            }
+
+            const batchRes = await db.batch(batchStmts);
+            const squareChanges = batchRes
+              .slice(0, expectedSquareChanges)
+              .reduce((acc, r) => acc + (r.meta.changes ?? 0), 0);
+
+            if (squareChanges !== expectedSquareChanges) {
+              // Concurrent modification detected; clean up transaction row
+              await db.prepare('DELETE FROM transactions WHERE id = ?').bind(transactionId).run();
+              return json(
+                { error: 'The grid changed during your request. Please retry.' },
+                409
+              );
+            }
+          } else {
+            const assignResults = await db.batch(
+              chosenSquares.map((sq) =>
+                db
+                  .prepare(`
+                    UPDATE squares
+                    SET supporter_id = ?, transaction_id = ?, purchase_mode = ?, assigned_at = datetime('now')
+                    WHERE id = ? AND supporter_id IS NULL
+                  `)
+                  .bind(resolvedSupporterId, transactionId, purchaseMode, sq.id)
+              )
             );
+
+            const assignedCount = assignResults.reduce((acc, r) => acc + (r.meta.changes ?? 0), 0);
+            if (assignedCount !== chosenSquares.length) {
+              // Roll back partial assignment if a concurrent request claimed one of the squares
+              await db.batch([
+                db
+                  .prepare(`
+                    UPDATE squares
+                    SET supporter_id = NULL, transaction_id = NULL, purchase_mode = NULL, assigned_at = NULL
+                    WHERE transaction_id = ?
+                  `)
+                  .bind(transactionId),
+                db.prepare('DELETE FROM transactions WHERE id = ?').bind(transactionId),
+              ]);
+              return json(
+                { error: 'A selected square was just claimed by another request. Please try again.' },
+                409
+              );
+            }
           }
 
           return json(
@@ -1367,6 +1531,8 @@ export default {
                 rowIndex: sq.row_index,
                 colIndex: sq.col_index,
               })),
+              revealedDigits,
+              relocatedStandardSquare,
               overview: await getAdminOverview(db),
             },
             201
@@ -1422,9 +1588,12 @@ export default {
         }
 
         if (pathname === '/api/admin/numbers/randomize' && method === 'POST') {
-          const digits = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9];
-          const colNumbers = cryptoShuffle(digits);
-          const rowNumbers = cryptoShuffle(digits);
+          const currentConfig = await getBoardConfig(db);
+          if (currentConfig.numbersLocked) {
+            return json({ error: 'Axis numbers are already drawn and locked for this board.' }, 409);
+          }
+          const colNumbers = fillRemainingAxisNumbers(currentConfig.colNumbers, cryptoShuffle);
+          const rowNumbers = fillRemainingAxisNumbers(currentConfig.rowNumbers, cryptoShuffle);
 
           const res = await db
             .prepare(`

@@ -17,6 +17,7 @@ import type {
   TopSupporter,
   TransactionRecord,
 } from '../src/shared/types.ts';
+import { parseAxisNumbersJson } from '../src/shared/americaMode.ts';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const dataDir = path.resolve(__dirname, '..', 'data');
@@ -118,7 +119,7 @@ function seedStarterFundraiserIfEmpty(): void {
       squares: [[4, 4]],
       amountCents: 10000,
       method: 'Venmo',
-      notes: 'America Mode pick — center square!',
+      notes: 'America Mode pick — Kansas City _4 / Philadelphia _0!',
       minutesAgo: 380,
     },
     {
@@ -225,6 +226,21 @@ function seedStarterFundraiserIfEmpty(): void {
         updateSquare.run(supporterId, txId, item.mode, offset, r, c);
       }
     }
+
+    // Reveal axis digits for the two starter America Mode picks:
+    // Sarah Jenkins at (row 4, col 4) => Team A _4 / Team B _0
+    // Hannah Brooks at (row 7, col 7) => Team A _7 / Team B _7
+    const initialCols: (number | null)[] = Array(10).fill(null);
+    const initialRows: (number | null)[] = Array(10).fill(null);
+    initialCols[4] = 4;
+    initialRows[4] = 0;
+    initialCols[7] = 7;
+    initialRows[7] = 7;
+    db.prepare(`
+      UPDATE board_config
+      SET col_numbers_json = ?, row_numbers_json = ?, updated_at = datetime('now')
+      WHERE id = 1
+    `).run(JSON.stringify(initialCols), JSON.stringify(initialRows));
   });
   seed();
 }
@@ -260,8 +276,8 @@ export function getBoardConfig(): BoardConfig {
     americaModePriceCents: row.america_mode_price_cents,
     potSplitPercent: row.pot_split_percent,
     numbersLocked: row.numbers_locked === 1,
-    colNumbers: row.col_numbers_json ? (JSON.parse(row.col_numbers_json) as number[]) : null,
-    rowNumbers: row.row_numbers_json ? (JSON.parse(row.row_numbers_json) as number[]) : null,
+    colNumbers: parseAxisNumbersJson(row.col_numbers_json),
+    rowNumbers: parseAxisNumbersJson(row.row_numbers_json),
     venmoHandle: row.venmo_handle,
     venmoUrl: row.venmo_url,
     contactPrimary: row.contact_primary,

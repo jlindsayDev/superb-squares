@@ -4,6 +4,7 @@ import { formatDollars, getSafeExternalHref } from '../lib/format.ts';
 import { BobcatsCrest } from './BobcatsCrest.tsx';
 import { PublicScoreboard } from './PublicScoreboard.tsx';
 import { SquaresGrid } from './SquaresGrid.tsx';
+import { ThemeToggle } from './ThemeToggle.tsx';
 import { VenmoQrCode } from './VenmoQrCode.tsx';
 import { Check, Copy, ExternalLink, Lock } from 'lucide-react';
 
@@ -87,12 +88,12 @@ export function PublicBoardPage({ onNavigateAdmin }: PublicBoardPageProps) {
 
   return (
     <div className="min-h-screen flex flex-col bg-chalk text-ink">
-      {/* Strict 3-Zone Top Bar */}
-      <header className="sticky top-0 z-30 bg-white/95 backdrop-blur-sm border-b border-hairline">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 h-14 sm:h-16 flex items-center justify-between gap-8">
+      {/* 3-Zone Top Bar */}
+      <header className="sticky top-0 z-30 bg-surface/95 backdrop-blur-sm border-b border-hairline">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 h-14 sm:h-16 flex items-center justify-between gap-6 sm:gap-8">
           <a
             href="#top"
-            className="font-display text-xl sm:text-2xl font-bold tracking-tight text-field-900 whitespace-nowrap shrink-0"
+            className="font-display text-xl sm:text-2xl font-bold tracking-tight text-field-900 dark:text-field-300 whitespace-nowrap shrink-0"
           >
             Bobcats Squares
           </a>
@@ -103,34 +104,35 @@ export function PublicBoardPage({ onNavigateAdmin }: PublicBoardPageProps) {
           >
             <a
               href="#scoreboard"
-              className="hover:text-field-800 transition-colors whitespace-nowrap shrink-0"
+              className="hover:text-field-800 dark:hover:text-field-300 transition-colors whitespace-nowrap shrink-0"
             >
               Scoreboard
             </a>
             <a
               href="#grid"
-              className="hover:text-field-800 transition-colors whitespace-nowrap shrink-0"
+              className="hover:text-field-800 dark:hover:text-field-300 transition-colors whitespace-nowrap shrink-0"
             >
               The Grid
             </a>
             <a
               href="#pricing"
-              className="hover:text-field-800 transition-colors whitespace-nowrap shrink-0"
+              className="hover:text-field-800 dark:hover:text-field-300 transition-colors whitespace-nowrap shrink-0"
             >
               Pricing
             </a>
             <a
               href="#supporters"
-              className="hover:text-field-800 transition-colors whitespace-nowrap shrink-0"
+              className="hover:text-field-800 dark:hover:text-field-300 transition-colors whitespace-nowrap shrink-0"
             >
               Supporters
             </a>
           </nav>
 
-          <div className="shrink-0">
+          <div className="flex items-center gap-2.5 shrink-0">
+            <ThemeToggle />
             <a
               href="#claim-squares"
-              className="inline-flex items-center justify-center min-h-[40px] px-4 py-2 rounded-lg bg-field-800 text-white text-xs sm:text-sm font-semibold hover:bg-field-700 transition-colors whitespace-nowrap shrink-0"
+              className="inline-flex items-center justify-center min-h-[40px] px-4 py-2 rounded-lg bg-field-800 dark:bg-field-700 text-white text-xs sm:text-sm font-semibold hover:bg-field-700 dark:hover:bg-field-600 transition-colors whitespace-nowrap shrink-0"
             >
               Claim a Square
             </a>
@@ -141,22 +143,22 @@ export function PublicBoardPage({ onNavigateAdmin }: PublicBoardPageProps) {
       <main id="top" className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-6 sm:py-10 space-y-10 sm:space-y-14">
         {loading && !board ? (
           <div className="space-y-6" aria-busy="true">
-            <div className="h-32 rounded-xl bg-white border border-hairline animate-pulse" />
+            <div className="h-32 rounded-xl bg-surface border border-hairline animate-pulse" />
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
               {[0, 1, 2, 3].map((i) => (
-                <div key={i} className="h-36 rounded-xl bg-white border border-hairline animate-pulse" />
+                <div key={i} className="h-36 rounded-xl bg-surface border border-hairline animate-pulse" />
               ))}
             </div>
-            <div className="h-[460px] rounded-xl bg-white border border-hairline animate-pulse" />
+            <div className="h-[460px] rounded-xl bg-surface border border-hairline animate-pulse" />
           </div>
         ) : error && !board ? (
-          <div className="rounded-xl bg-white border border-hairline p-8 text-center max-w-lg mx-auto">
+          <div className="rounded-xl bg-surface border border-hairline p-8 text-center max-w-lg mx-auto">
             <h1 className="font-display text-2xl font-bold text-ink">Unable to load board</h1>
             <p className="text-sm text-ink-muted mt-2">{error}</p>
             <button
               type="button"
               onClick={() => void fetchBoard(false)}
-              className="mt-5 min-h-[44px] px-5 py-2.5 rounded-lg bg-field-800 text-white text-sm font-semibold hover:bg-field-700 cursor-pointer"
+              className="mt-5 min-h-[44px] px-5 py-2.5 rounded-lg bg-field-800 dark:bg-field-700 text-white text-sm font-semibold hover:bg-field-700 dark:hover:bg-field-600 cursor-pointer"
             >
               Try Again
             </button>
@@ -168,7 +170,7 @@ export function PublicBoardPage({ onNavigateAdmin }: PublicBoardPageProps) {
               <div className="flex flex-col sm:flex-row sm:items-center gap-5">
                 <BobcatsCrest className="w-16 h-16 sm:w-20 sm:h-20 border border-hairline p-1" />
                 <div className="max-w-3xl">
-                  <p className="text-xs sm:text-sm font-medium text-field-800">
+                  <p className="text-xs sm:text-sm font-medium text-field-800 dark:text-field-300">
                     Bobcats Softball Team Fundraiser · {board.config.teamAName} vs. {board.config.teamBName}
                   </p>
                   <h1 className="font-display text-4xl sm:text-5xl font-bold tracking-tight text-ink mt-1">
@@ -176,13 +178,13 @@ export function PublicBoardPage({ onNavigateAdmin }: PublicBoardPageProps) {
                   </h1>
                   <p className="text-sm sm:text-base text-ink-muted mt-2 leading-relaxed">
                     Support the Bobcats this season and win cash every quarter. Regular squares split{' '}
-                    {board.config.potSplitPercent}/{100 - board.config.potSplitPercent} between the prize pot and the team—or jump into America Mode to pick your exact square with 100% supporting the Bobcats.
+                    {board.config.potSplitPercent}/{100 - board.config.potSplitPercent} between the prize pot and the team—or jump into America Mode to lock in your exact last-digit score pairing with 100% supporting the Bobcats.
                   </p>
                 </div>
               </div>
 
               <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
-                <div className="rounded-xl bg-white border border-hairline p-4">
+                <div className="rounded-xl bg-surface border border-hairline p-4">
                   <div className="text-xs text-ink-muted">Squares Claimed</div>
                   <div className="font-mono text-2xl sm:text-3xl font-bold text-ink tabular-nums mt-1">
                     {board.stats.squaresSold}
@@ -193,9 +195,9 @@ export function PublicBoardPage({ onNavigateAdmin }: PublicBoardPageProps) {
                   </div>
                 </div>
 
-                <div className="rounded-xl bg-white border border-hairline p-4">
+                <div className="rounded-xl bg-surface border border-hairline p-4">
                   <div className="text-xs text-ink-muted">Current Prize Pot</div>
-                  <div className="font-mono text-2xl sm:text-3xl font-bold text-field-800 tabular-nums mt-1">
+                  <div className="font-mono text-2xl sm:text-3xl font-bold text-field-800 dark:text-field-300 tabular-nums mt-1">
                     {formatDollars(board.stats.prizePotCents)}
                   </div>
                   <div className="text-xs text-ink-muted mt-1">
@@ -203,9 +205,9 @@ export function PublicBoardPage({ onNavigateAdmin }: PublicBoardPageProps) {
                   </div>
                 </div>
 
-                <div className="rounded-xl bg-white border border-hairline p-4">
+                <div className="rounded-xl bg-surface border border-hairline p-4">
                   <div className="text-xs text-ink-muted">Raised for Bobcats</div>
-                  <div className="font-mono text-2xl sm:text-3xl font-bold text-gold-600 tabular-nums mt-1">
+                  <div className="font-mono text-2xl sm:text-3xl font-bold text-gold-600 dark:text-gold-400 tabular-nums mt-1">
                     {formatDollars(board.stats.organizerNetCents)}
                   </div>
                   <div className="text-xs text-ink-muted mt-1">
@@ -213,7 +215,7 @@ export function PublicBoardPage({ onNavigateAdmin }: PublicBoardPageProps) {
                   </div>
                 </div>
 
-                <div className="rounded-xl bg-white border border-hairline p-4">
+                <div className="rounded-xl bg-surface border border-hairline p-4">
                   <div className="text-xs text-ink-muted">Square Pricing</div>
                   <div className="font-mono text-2xl sm:text-3xl font-bold text-ink tabular-nums mt-1">
                     {formatDollars(board.config.squarePriceCents)}
@@ -258,7 +260,7 @@ export function PublicBoardPage({ onNavigateAdmin }: PublicBoardPageProps) {
               className="scroll-mt-20 grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch"
             >
               {/* Left: Pricing & America Mode Rules */}
-              <div className="lg:col-span-7 rounded-xl bg-white border border-hairline p-6 sm:p-7 flex flex-col justify-between">
+              <div className="lg:col-span-7 rounded-xl bg-surface border border-hairline p-6 sm:p-7 flex flex-col justify-between">
                 <div>
                   <h2
                     id="pricing-heading"
@@ -267,7 +269,7 @@ export function PublicBoardPage({ onNavigateAdmin }: PublicBoardPageProps) {
                     Square Pricing &amp; America Mode
                   </h2>
                   <p className="text-sm text-ink-muted mt-1.5">
-                    Every square stays live for all four quarters once the 0–9 numbers are drawn and locked before kickoff.
+                    Every square stays live for all four quarters once the remaining 0–9 numbers are drawn and locked before kickoff.
                   </p>
 
                   <div className="mt-6 divide-y divide-hairline">
@@ -284,7 +286,7 @@ export function PublicBoardPage({ onNavigateAdmin }: PublicBoardPageProps) {
                           and {100 - board.config.potSplitPercent}% supports the Bobcats softball team.
                         </p>
                       </div>
-                      <div className="font-mono text-2xl font-bold text-field-800 tabular-nums shrink-0">
+                      <div className="font-mono text-2xl font-bold text-field-800 dark:text-field-300 tabular-nums shrink-0">
                         {formatDollars(board.config.squarePriceCents)}
                         <span className="text-xs font-sans font-normal text-ink-muted"> / sq</span>
                       </div>
@@ -293,17 +295,17 @@ export function PublicBoardPage({ onNavigateAdmin }: PublicBoardPageProps) {
                     <div className="pt-5 pb-5 flex flex-col sm:flex-row sm:items-baseline justify-between gap-2">
                       <div>
                         <h3 className="text-base font-semibold text-ink">
-                          America Mode — Pick Your Exact Square
+                          America Mode — Pick Your Exact Score Digits
                         </h3>
                         <p className="text-sm text-ink-muted mt-1 leading-relaxed max-w-xl">
-                          Refuse to leave your fate to random chance? Pay the premium America Mode price to hand-pick any open square on the 10×10 board.{' '}
+                          Want {board.config.teamAName} ending in <span className="font-mono text-ink">_4</span> and {board.config.teamBName} ending in <span className="font-mono text-ink">_7</span>? Pay the America Mode price to claim any open last-digit score combination—your numbers immediately lock and reveal on the live board.{' '}
                           <strong className="text-ink font-semibold">
                             100% of America Mode proceeds go directly to the Bobcats fundraiser
                           </strong>{' '}
-                          while your chosen square still competes for every quarter payout.
+                          while your square competes for every quarter payout.
                         </p>
                       </div>
-                      <div className="font-mono text-2xl font-bold text-gold-600 tabular-nums shrink-0">
+                      <div className="font-mono text-2xl font-bold text-gold-600 dark:text-gold-400 tabular-nums shrink-0">
                         {formatDollars(board.config.americaModePriceCents)}
                         <span className="text-xs font-sans font-normal text-ink-muted"> / sq</span>
                       </div>
@@ -322,7 +324,7 @@ export function PublicBoardPage({ onNavigateAdmin }: PublicBoardPageProps) {
               {/* Right: Contact Doug Smith or Josh Lindsay + Venmo QR Code */}
               <div
                 id="claim-squares"
-                className="lg:col-span-5 scroll-mt-20 rounded-xl bg-field-800 text-white p-6 sm:p-7 flex flex-col justify-between"
+                className="lg:col-span-5 scroll-mt-20 rounded-xl bg-field-800 dark:bg-field-900 text-white border border-field-700/30 p-6 sm:p-7 flex flex-col justify-between"
               >
                 <div>
                   <p className="text-xs font-medium text-gold-400">
@@ -333,11 +335,11 @@ export function PublicBoardPage({ onNavigateAdmin }: PublicBoardPageProps) {
                   </h2>
                   <p className="text-sm text-white/85 mt-2 leading-relaxed">
                     Reach out to <strong className="text-white">{board.config.contactPrimary}</strong> or{' '}
-                    <strong className="text-white">{board.config.contactSecondary}</strong> to claim squares in person with cash, or scan the Venmo code below and include your name (and square choice for America Mode) in the payment note.
+                    <strong className="text-white">{board.config.contactSecondary}</strong> to claim squares in person with cash, or scan the Venmo code below and include your name (and desired score digits for America Mode) in the payment note.
                   </p>
 
-                  <div className="mt-5 flex flex-col sm:flex-row items-center gap-5 bg-field-900/70 rounded-xl p-4 border border-white/10">
-                    <div className="shrink-0">
+                  <div className="mt-5 flex flex-col sm:flex-row items-center gap-5 bg-field-900/70 dark:bg-field-950/75 rounded-xl p-4 border border-white/10">
+                    <div className="shrink-0 p-1 rounded-xl bg-white">
                       <VenmoQrCode
                         url={board.config.venmoUrl}
                         handle={board.config.venmoHandle}
@@ -406,14 +408,14 @@ export function PublicBoardPage({ onNavigateAdmin }: PublicBoardPageProps) {
               </div>
 
               {board.topSupporters.length === 0 ? (
-                <div className="rounded-xl bg-white border border-hairline p-8 text-center">
+                <div className="rounded-xl bg-surface border border-hairline p-8 text-center">
                   <p className="text-sm text-ink-muted">
                     No squares have been claimed yet. Contact {board.config.contactPrimary} or{' '}
                     {board.config.contactSecondary} to claim the first square!
                   </p>
                 </div>
               ) : (
-                <div className="rounded-xl bg-white border border-hairline overflow-hidden">
+                <div className="rounded-xl bg-surface border border-hairline overflow-hidden">
                   <div className="overflow-x-auto">
                     <table className="w-full text-left border-collapse">
                       <thead>
@@ -432,7 +434,9 @@ export function PublicBoardPage({ onNavigateAdmin }: PublicBoardPageProps) {
                             <tr
                               key={sup.supporterId}
                               className={`transition-colors ${
-                                isHighlighted ? 'bg-field-50' : 'hover:bg-chalk/50'
+                                isHighlighted
+                                  ? 'bg-field-50 dark:bg-field-900/40'
+                                  : 'hover:bg-chalk/60'
                               }`}
                             >
                               <td className="py-3.5 pl-4 pr-2 font-mono text-xs text-ink-muted tabular-nums">
@@ -441,7 +445,7 @@ export function PublicBoardPage({ onNavigateAdmin }: PublicBoardPageProps) {
                               <td className="py-3.5 px-3">
                                 <div className="font-semibold text-ink">{sup.name}</div>
                                 {sup.americaModeSquares > 0 && (
-                                  <div className="text-xs text-gold-600 mt-0.5">
+                                  <div className="text-xs text-gold-600 dark:text-gold-400 mt-0.5">
                                     Includes {sup.americaModeSquares} America Mode{' '}
                                     {sup.americaModeSquares === 1 ? 'pick' : 'picks'}
                                   </div>
@@ -450,14 +454,14 @@ export function PublicBoardPage({ onNavigateAdmin }: PublicBoardPageProps) {
                               <td className="py-3.5 px-3 text-right font-mono tabular-nums text-ink">
                                 {sup.totalSquares}
                               </td>
-                              <td className="py-3.5 px-3 text-right font-mono font-semibold tabular-nums text-field-800">
+                              <td className="py-3.5 px-3 text-right font-mono font-semibold tabular-nums text-field-800 dark:text-field-300">
                                 {formatDollars(sup.totalDonatedCents)}
                               </td>
                               <td className="py-3.5 pl-3 pr-4 text-right">
                                 <button
                                   type="button"
                                   onClick={() => handleHighlightSupporter(sup.supporterId)}
-                                  className="min-h-[36px] px-3 py-1 rounded-md text-xs font-semibold text-field-800 hover:bg-field-100 transition-colors whitespace-nowrap cursor-pointer"
+                                  className="min-h-[36px] px-3 py-1 rounded-md text-xs font-semibold text-field-800 dark:text-field-300 hover:bg-field-100 dark:hover:bg-field-900/50 transition-colors whitespace-nowrap cursor-pointer"
                                 >
                                   {isHighlighted ? 'Highlighted' : 'Locate'}
                                 </button>
@@ -476,7 +480,7 @@ export function PublicBoardPage({ onNavigateAdmin }: PublicBoardPageProps) {
       </main>
 
       {/* Quiet Footer */}
-      <footer className="border-t border-hairline bg-white mt-12">
+      <footer className="border-t border-hairline bg-surface mt-12">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 py-6 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-ink-muted">
           <div>
             Bobcats Softball Fundraiser · Questions? Ask {board?.config.contactPrimary ?? 'Doug Smith'} or{' '}
@@ -485,7 +489,7 @@ export function PublicBoardPage({ onNavigateAdmin }: PublicBoardPageProps) {
           <button
             type="button"
             onClick={onNavigateAdmin}
-            className="inline-flex items-center gap-1.5 font-medium text-ink-muted hover:text-field-800 transition-colors min-h-[40px] px-2 cursor-pointer"
+            className="inline-flex items-center gap-1.5 font-medium text-ink-muted hover:text-field-800 dark:hover:text-field-300 transition-colors min-h-[40px] px-2 cursor-pointer"
           >
             <Lock className="w-3.5 h-3.5" aria-hidden="true" />
             <span>Organizer Admin</span>

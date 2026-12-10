@@ -9,8 +9,8 @@ export interface BoardConfig {
   americaModePriceCents: number;
   potSplitPercent: number;
   numbersLocked: boolean;
-  colNumbers: number[] | null;
-  rowNumbers: number[] | null;
+  colNumbers: (number | null)[] | null;
+  rowNumbers: (number | null)[] | null;
   venmoHandle: string;
   venmoUrl: string;
   contactPrimary: string;
