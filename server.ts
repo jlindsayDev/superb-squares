@@ -32,21 +32,39 @@ import {
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 function resolvePort(): number {
-  const portFlagIdx = process.argv.indexOf('--port');
-  if (portFlagIdx !== -1 && process.argv[portFlagIdx + 1]) {
-    const cliPort = Number(process.argv[portFlagIdx + 1]);
-    if (Number.isInteger(cliPort) && cliPort > 0) {
-      return cliPort;
+  for (let i = 2; i < process.argv.length; i++) {
+    const arg = process.argv[i];
+    if (arg === '--port' || arg === '-p') {
+      const cliPort = Number(process.argv[i + 1]);
+      if (Number.isInteger(cliPort) && cliPort > 0) return cliPort;
+    } else if (arg.startsWith('--port=')) {
+      const cliPort = Number(arg.slice('--port='.length));
+      if (Number.isInteger(cliPort) && cliPort > 0) return cliPort;
     }
   }
-  const envPort = Number(process.env.PORT);
-  if (Number.isInteger(envPort) && envPort > 0) {
-    return envPort;
+  if (process.env.NODE_ENV === 'production') {
+    const envPort = Number(process.env.PORT);
+    if (Number.isInteger(envPort) && envPort > 0) return envPort;
   }
   return 3000;
 }
 
+function resolveHost(): string {
+  for (let i = 2; i < process.argv.length; i++) {
+    const arg = process.argv[i];
+    if (arg === '--host' && process.argv[i + 1]) {
+      return process.argv[i + 1];
+    }
+    if (arg.startsWith('--host=')) {
+      const val = arg.slice('--host='.length).trim();
+      if (val) return val;
+    }
+  }
+  return '0.0.0.0';
+}
+
 const PORT = resolvePort();
+const HOST = resolveHost();
 
 interface PendingChallenge {
   challenge: string;
@@ -256,6 +274,10 @@ async function startServer(): Promise<void> {
   // =========================================================================
   // PUBLIC REST API
   // =========================================================================
+
+  app.get('/api/health', (_req, res) => {
+    res.json({ ok: true });
+  });
 
   app.get('/api/board', (_req, res) => {
     try {
@@ -1204,6 +1226,7 @@ async function startServer(): Promise<void> {
       createViteServer({
         server: {
           middlewareMode: true,
+          allowedHosts: true,
           hmr: { server: httpServer },
           watch: disableHmr ? null : undefined,
         },
@@ -1231,9 +1254,29 @@ async function startServer(): Promise<void> {
     });
   }
 
-  httpServer.listen(PORT, '0.0.0.0', () => {
-    console.log(`Bobcats Super Bowl Squares server running on http://0.0.0.0:${PORT}`);
+  httpServer.on('error', (err) => {
+    console.error(`HTTP server error on ${HOST}:${PORT}:`, err);
+    process.exit(1);
   });
+
+  httpServer.listen(PORT, HOST, () => {
+    console.log(`Bobcats Super Bowl Squares server running on http://${HOST}:${PORT}`);
+  });
+
+  const shutdown = () => {
+    httpServer.close(() => {
+      try {
+        db.close();
+      } catch {
+        // Ignore close errors during shutdown
+      }
+      process.exit(0);
+    });
+    setTimeout(() => process.exit(0), 1500).unref();
+  };
+
+  process.once('SIGTERM', shutdown);
+  process.once('SIGINT', shutdown);
 }
 
 startServer().catch((err) => {
