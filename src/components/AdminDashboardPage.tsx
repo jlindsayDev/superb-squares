@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { AdminOverviewResponse, QuarterKey } from '../shared/types.ts';
+import { DEFAULT_CUSTOM_PICK_LABEL } from '../shared/orgs.ts';
+import { apiUrl, buildClientPath, getBoardHeaders } from '../lib/boardClient.ts';
 import {
   formatDollars,
   formatExactDollars,
@@ -27,27 +29,31 @@ import {
 type AdminTab = 'purchase' | 'scores' | 'transactions' | 'settings';
 
 interface AdminDashboardPageProps {
+  boardSlug: string | null;
+  onSelectPreviewBoard: (slug: string) => void;
   onNavigateHome: () => void;
 }
 
-function readAndStripInviteParam(): string | null {
+function readAndStripInviteParam(boardSlug: string | null): string | null {
   if (typeof window === 'undefined') return null;
   const params = new URLSearchParams(window.location.search);
   const invite = params.get('invite');
   if (invite) {
-    // Strip the single-use invite token from the address bar immediately
-    window.history.replaceState({}, '', '/admin');
+    // Strip the single-use invite token from the address bar immediately while preserving ?board=
+    window.history.replaceState({}, '', buildClientPath('/admin', boardSlug));
     return invite.trim();
   }
   return null;
 }
 
-const CSRF_HEADERS = {
-  'X-Requested-With': 'BobcatsAdmin',
-};
-
-export function AdminDashboardPage({ onNavigateHome }: AdminDashboardPageProps) {
-  const [inviteToken, setInviteToken] = useState<string | null>(() => readAndStripInviteParam());
+export function AdminDashboardPage({
+  boardSlug,
+  onSelectPreviewBoard,
+  onNavigateHome,
+}: AdminDashboardPageProps) {
+  const [inviteToken, setInviteToken] = useState<string | null>(() =>
+    readAndStripInviteParam(boardSlug)
+  );
   const [authenticated, setAuthenticated] = useState(false);
   const [sessionNotice, setSessionNotice] = useState<string | null>(null);
   const [passkeyLabel, setPasskeyLabel] = useState<string>('');
@@ -56,6 +62,19 @@ export function AdminDashboardPage({ onNavigateHome }: AdminDashboardPageProps) 
   const [activeTab, setActiveTab] = useState<AdminTab>('purchase');
   const [toast, setToast] = useState<string | null>(null);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
+
+  // Reset admin session state when switching preview boards so the new board's cookie is checked
+  useEffect(() => {
+    setAuthenticated(false);
+    setOverview(null);
+    setSessionNotice(null);
+    setPasskeyLabel('');
+    setGeneratedInvite(null);
+    setErrorBanner(null);
+    setToast(null);
+    setConfirmLockNumbers(false);
+    setConfirmResetBoard(false);
+  }, [boardSlug]);
 
   // Score form state
   const [scoreDraft, setScoreDraft] = useState<
@@ -76,6 +95,12 @@ export function AdminDashboardPage({ onNavigateHome }: AdminDashboardPageProps) 
 
   // Settings form state
   const [settingsDraft, setSettingsDraft] = useState({
+    orgName: '',
+    orgSubtitle: '',
+    orgShortMark: '',
+    fundraiserNote: '',
+    customPickEnabled: false,
+    customPickLabel: DEFAULT_CUSTOM_PICK_LABEL,
     teamAName: '',
     teamBName: '',
     squarePriceDollars: '20',
@@ -128,6 +153,12 @@ export function AdminDashboardPage({ onNavigateHome }: AdminDashboardPageProps) 
     setScoreDraft(nextScores);
 
     setSettingsDraft({
+      orgName: data.config.orgName,
+      orgSubtitle: data.config.orgSubtitle,
+      orgShortMark: data.config.orgShortMark,
+      fundraiserNote: data.config.fundraiserNote,
+      customPickEnabled: data.config.customPickEnabled,
+      customPickLabel: data.config.customPickLabel,
       teamAName: data.config.teamAName,
       teamBName: data.config.teamBName,
       squarePriceDollars: String(data.config.squarePriceCents / 100),
@@ -148,7 +179,7 @@ export function AdminDashboardPage({ onNavigateHome }: AdminDashboardPageProps) 
     setLoading(true);
     setErrorBanner(null);
     try {
-      const res = await fetch('/api/admin/overview', {
+      const res = await fetch(apiUrl('/api/admin/overview', boardSlug), {
         credentials: 'include',
       });
       if (res.status === 401) {
@@ -170,13 +201,19 @@ export function AdminDashboardPage({ onNavigateHome }: AdminDashboardPageProps) 
     } finally {
       setLoading(false);
     }
-  }, [syncDraftsFromOverview]);
+  }, [boardSlug, syncDraftsFromOverview]);
 
   useEffect(() => {
     if (authenticated) {
       void fetchOverview();
     }
   }, [authenticated, fetchOverview]);
+
+  useEffect(() => {
+    if (overview?.config.orgName) {
+      document.title = `${overview.config.orgName} Admin · Super Bowl Squares`;
+    }
+  }, [overview?.config.orgName]);
 
   const handleAuthenticated = useCallback((label: string) => {
     setSessionNotice(null);
@@ -186,10 +223,10 @@ export function AdminDashboardPage({ onNavigateHome }: AdminDashboardPageProps) 
 
   async function handleLogout() {
     try {
-      await fetch('/api/auth/logout', {
+      await fetch(apiUrl('/api/auth/logout', boardSlug), {
         method: 'POST',
         credentials: 'include',
-        headers: CSRF_HEADERS,
+        headers: getBoardHeaders(boardSlug),
       });
     } catch {
       // ignore network errors on logout
@@ -211,20 +248,17 @@ export function AdminDashboardPage({ onNavigateHome }: AdminDashboardPageProps) 
         teamBScore: scoreDraft[qk].teamBScore === '' ? null : Number(scoreDraft[qk].teamBScore),
         isFinalized: scoreDraft[qk].isFinalized,
       }));
-      const res = await fetch('/api/admin/scores', {
+      const res = await fetch(apiUrl('/api/admin/scores', boardSlug), {
         method: 'PUT',
         credentials: 'include',
-        headers: {
-          'Content-Type': 'application/json',
-          ...CSRF_HEADERS,
-        },
+        headers: getBoardHeaders(boardSlug, { 'Content-Type': 'application/json' }),
         body: JSON.stringify({ quarters }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Could not update scores.');
       setOverview(data.overview as AdminOverviewResponse);
       syncDraftsFromOverview(data.overview as AdminOverviewResponse);
-      showToast('Quarter scores updated and winners recalculated.');
+      showToast('Shared quarter scores updated and winners recalculated across all boards.');
     } catch (err) {
       setErrorBanner(err instanceof Error ? err.message : 'Failed to save scores.');
     } finally {
@@ -236,10 +270,10 @@ export function AdminDashboardPage({ onNavigateHome }: AdminDashboardPageProps) 
     setLockingNumbers(true);
     setErrorBanner(null);
     try {
-      const res = await fetch('/api/admin/numbers/randomize', {
+      const res = await fetch(apiUrl('/api/admin/numbers/randomize', boardSlug), {
         method: 'POST',
         credentials: 'include',
-        headers: CSRF_HEADERS,
+        headers: getBoardHeaders(boardSlug),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Could not lock axis numbers.');
@@ -258,14 +292,17 @@ export function AdminDashboardPage({ onNavigateHome }: AdminDashboardPageProps) 
     setSavingSettings(true);
     setErrorBanner(null);
     try {
-      const res = await fetch('/api/admin/settings', {
+      const res = await fetch(apiUrl('/api/admin/settings', boardSlug), {
         method: 'PUT',
         credentials: 'include',
-        headers: {
-          'Content-Type': 'application/json',
-          ...CSRF_HEADERS,
-        },
+        headers: getBoardHeaders(boardSlug, { 'Content-Type': 'application/json' }),
         body: JSON.stringify({
+          orgName: settingsDraft.orgName,
+          orgSubtitle: settingsDraft.orgSubtitle,
+          orgShortMark: settingsDraft.orgShortMark,
+          fundraiserNote: settingsDraft.fundraiserNote,
+          customPickEnabled: settingsDraft.customPickEnabled,
+          customPickLabel: settingsDraft.customPickLabel,
           teamAName: settingsDraft.teamAName,
           teamBName: settingsDraft.teamBName,
           squarePriceDollars: Number(settingsDraft.squarePriceDollars),
@@ -285,7 +322,7 @@ export function AdminDashboardPage({ onNavigateHome }: AdminDashboardPageProps) 
       if (!res.ok) throw new Error(data.error || 'Could not save settings.');
       setOverview(data.overview as AdminOverviewResponse);
       syncDraftsFromOverview(data.overview as AdminOverviewResponse);
-      showToast('Fundraiser pricing, team names, and Venmo details saved.');
+      showToast('Board branding, pricing, pick mode, and Venmo details saved.');
     } catch (err) {
       setErrorBanner(err instanceof Error ? err.message : 'Failed to save settings.');
     } finally {
@@ -297,7 +334,7 @@ export function AdminDashboardPage({ onNavigateHome }: AdminDashboardPageProps) 
     e.preventDefault();
     const trimmed = newInviteName.trim();
     if (!trimmed) {
-      setErrorBanner('Enter a name for the passkey (for example, "Doug Smith").');
+      setErrorBanner('Enter a name for the co-organizer passkey.');
       return;
     }
     setCreatingInvite(true);
@@ -305,13 +342,10 @@ export function AdminDashboardPage({ onNavigateHome }: AdminDashboardPageProps) 
     setCopiedInviteUrl(false);
 
     try {
-      const res = await fetch('/api/admin/passkeys/invites', {
+      const res = await fetch(apiUrl('/api/admin/passkeys/invites', boardSlug), {
         method: 'POST',
         credentials: 'include',
-        headers: {
-          'Content-Type': 'application/json',
-          ...CSRF_HEADERS,
-        },
+        headers: getBoardHeaders(boardSlug, { 'Content-Type': 'application/json' }),
         body: JSON.stringify({ label: trimmed }),
       });
       const data = await res.json();
@@ -341,11 +375,14 @@ export function AdminDashboardPage({ onNavigateHome }: AdminDashboardPageProps) 
   async function handleRevokeInvite(id: string) {
     setErrorBanner(null);
     try {
-      const res = await fetch(`/api/admin/passkeys/invites/${encodeURIComponent(id)}`, {
-        method: 'DELETE',
-        credentials: 'include',
-        headers: CSRF_HEADERS,
-      });
+      const res = await fetch(
+        apiUrl(`/api/admin/passkeys/invites/${encodeURIComponent(id)}`, boardSlug),
+        {
+          method: 'DELETE',
+          credentials: 'include',
+          headers: getBoardHeaders(boardSlug),
+        }
+      );
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Could not revoke invite link.');
       setOverview(data.overview as AdminOverviewResponse);
@@ -358,10 +395,10 @@ export function AdminDashboardPage({ onNavigateHome }: AdminDashboardPageProps) 
   async function handleDeletePasskey(id: string) {
     setErrorBanner(null);
     try {
-      const res = await fetch(`/api/admin/passkeys/${encodeURIComponent(id)}`, {
+      const res = await fetch(apiUrl(`/api/admin/passkeys/${encodeURIComponent(id)}`, boardSlug), {
         method: 'DELETE',
         credentials: 'include',
-        headers: CSRF_HEADERS,
+        headers: getBoardHeaders(boardSlug),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Could not remove passkey.');
@@ -376,17 +413,19 @@ export function AdminDashboardPage({ onNavigateHome }: AdminDashboardPageProps) 
     setResettingBoard(true);
     setErrorBanner(null);
     try {
-      const res = await fetch('/api/admin/board/reset', {
+      const res = await fetch(apiUrl('/api/admin/board/reset', boardSlug), {
         method: 'POST',
         credentials: 'include',
-        headers: CSRF_HEADERS,
+        headers: getBoardHeaders(boardSlug),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Could not reset board.');
       setOverview(data.overview as AdminOverviewResponse);
       syncDraftsFromOverview(data.overview as AdminOverviewResponse);
       setConfirmResetBoard(false);
-      showToast('Board cleared to 0/100 open squares and numbers unlocked.');
+      showToast(
+        `${data.overview.config.orgName} board cleared to 0/100 open squares and axis numbers unlocked.`
+      );
     } catch (err) {
       setErrorBanner(err instanceof Error ? err.message : 'Failed to reset board.');
     } finally {
@@ -394,11 +433,19 @@ export function AdminDashboardPage({ onNavigateHome }: AdminDashboardPageProps) 
     }
   }
 
+  const showCustomPickFilter = Boolean(
+    overview && (overview.config.customPickEnabled || overview.stats.americaModeSquaresSold > 0)
+  );
+  const effectiveTxModeFilter =
+    txModeFilter === 'america_mode' && !showCustomPickFilter ? 'all' : txModeFilter;
+
   const filteredTransactions = useMemo(() => {
     if (!overview) return [];
     const q = txSearch.trim().toLowerCase();
     return overview.transactions.filter((tx) => {
-      if (txModeFilter !== 'all' && tx.purchaseMode !== txModeFilter) return false;
+      if (effectiveTxModeFilter !== 'all' && tx.purchaseMode !== effectiveTxModeFilter) {
+        return false;
+      }
       if (!q) return true;
       return (
         tx.supporterName.toLowerCase().includes(q) ||
@@ -407,7 +454,7 @@ export function AdminDashboardPage({ onNavigateHome }: AdminDashboardPageProps) 
         tx.paymentMethod.toLowerCase().includes(q)
       );
     });
-  }, [overview, txSearch, txModeFilter]);
+  }, [overview, txSearch, effectiveTxModeFilter]);
 
   const pctTotal =
     (Number(settingsDraft.q1Pct) || 0) +
@@ -418,6 +465,8 @@ export function AdminDashboardPage({ onNavigateHome }: AdminDashboardPageProps) 
   if (inviteToken || !authenticated) {
     return (
       <AdminPasskeyGate
+        boardSlug={boardSlug}
+        onSelectPreviewBoard={onSelectPreviewBoard}
         initialInviteToken={inviteToken}
         sessionNotice={sessionNotice}
         onClearInviteToken={() => setInviteToken(null)}
@@ -433,7 +482,7 @@ export function AdminDashboardPage({ onNavigateHome }: AdminDashboardPageProps) 
       <header className="sticky top-0 z-30 bg-field-900 dark:bg-field-950 text-white border-b border-field-950 dark:border-hairline">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 h-14 sm:h-16 flex items-center justify-between gap-4 sm:gap-6">
           <div className="font-display text-xl sm:text-2xl font-bold tracking-tight whitespace-nowrap shrink-0">
-            Bobcats Admin
+            {overview?.config.orgName ? `${overview.config.orgName} Admin` : 'Organizer Admin'}
           </div>
 
           <div className="flex items-center gap-2.5 sm:gap-4 shrink-0">
@@ -488,20 +537,50 @@ export function AdminDashboardPage({ onNavigateHome }: AdminDashboardPageProps) 
           </div>
         ) : overview ? (
           <>
-            {/* Context Line */}
-            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-ink-muted">
+            {/* Context Line (+ Preview-Only Subdomain Switcher) */}
+            <div className="flex flex-wrap items-center justify-between gap-3 text-xs text-ink-muted">
               <span>
                 Signed in as <strong className="text-ink">{passkeyLabel}</strong> (stays logged in for 30 days) ·{' '}
                 {overview.config.teamAName} vs. {overview.config.teamBName}
               </span>
-              <span className="font-mono tabular-nums">
-                {overview.config.numbersLocked
-                  ? 'Axis numbers locked'
-                  : countRevealedAxisNumbers(overview.config.colNumbers) > 0 ||
-                      countRevealedAxisNumbers(overview.config.rowNumbers) > 0
-                    ? `${countRevealedAxisNumbers(overview.config.colNumbers)}/10 cols · ${countRevealedAxisNumbers(overview.config.rowNumbers)}/10 rows revealed`
-                    : 'Axis numbers unlocked'}
-              </span>
+
+              <div className="flex flex-wrap items-center gap-3">
+                {overview.previewBoards && overview.previewBoards.length > 1 && (
+                  <div
+                    role="group"
+                    aria-label="Switch team admin preview"
+                    className="inline-flex items-center gap-1 p-0.5 rounded-lg bg-surface border border-hairline"
+                  >
+                    {overview.previewBoards.map((org) => {
+                      const isActive = org.id === overview.config.orgId;
+                      return (
+                        <button
+                          key={org.id}
+                          type="button"
+                          onClick={() => onSelectPreviewBoard(org.subdomain)}
+                          aria-pressed={isActive}
+                          className={`min-h-[30px] px-2.5 py-0.5 rounded-md text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                            isActive
+                              ? 'bg-field-800 dark:bg-field-700 text-white'
+                              : 'text-ink-muted hover:text-ink'
+                          }`}
+                        >
+                          {org.name}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+
+                <span className="font-mono tabular-nums">
+                  {overview.config.numbersLocked
+                    ? 'Axis numbers locked'
+                    : countRevealedAxisNumbers(overview.config.colNumbers) > 0 ||
+                        countRevealedAxisNumbers(overview.config.rowNumbers) > 0
+                      ? `${countRevealedAxisNumbers(overview.config.colNumbers)}/10 cols · ${countRevealedAxisNumbers(overview.config.rowNumbers)}/10 rows revealed`
+                      : 'Axis numbers unlocked'}
+                </span>
+              </div>
             </div>
 
             {/* Financial Summary Strip (Pot + Organizer Net) */}
@@ -527,12 +606,14 @@ export function AdminDashboardPage({ onNavigateHome }: AdminDashboardPageProps) 
               </div>
 
               <div className="rounded-xl bg-surface border border-hairline p-4">
-                <div className="text-xs text-ink-muted">Bobcats Organizer Profit</div>
+                <div className="text-xs text-ink-muted">{overview.config.orgName} Organizer Profit</div>
                 <div className="font-mono text-2xl sm:text-3xl font-bold text-gold-600 dark:text-gold-400 tabular-nums mt-1">
                   {formatExactDollars(overview.stats.organizerNetCents)}
                 </div>
                 <div className="text-xs text-ink-muted mt-1">
-                  Regular split + 100% America Mode
+                  {overview.config.customPickEnabled || overview.stats.americaModeSquaresSold > 0
+                    ? `Regular split + 100% ${overview.config.customPickLabel}`
+                    : `${100 - overview.config.potSplitPercent}% of squares + extra donations`}
                 </div>
               </div>
 
@@ -543,7 +624,9 @@ export function AdminDashboardPage({ onNavigateHome }: AdminDashboardPageProps) 
                   <span className="text-base font-normal text-ink-muted">/100</span>
                 </div>
                 <div className="text-xs text-ink-muted mt-1">
-                  {overview.stats.standardSquaresSold} random · {overview.stats.americaModeSquaresSold} America Mode
+                  {overview.config.customPickEnabled || overview.stats.americaModeSquaresSold > 0
+                    ? `${overview.stats.standardSquaresSold} random · ${overview.stats.americaModeSquaresSold} ${overview.config.customPickLabel}`
+                    : `${overview.stats.squaresRemaining} open remaining`}
                 </div>
               </div>
             </section>
@@ -559,7 +642,7 @@ export function AdminDashboardPage({ onNavigateHome }: AdminDashboardPageProps) 
                   { id: 'purchase', label: 'Record Purchase' },
                   { id: 'scores', label: 'Scores & Numbers' },
                   { id: 'transactions', label: `Transactions (${overview.transactions.length})` },
-                  { id: 'settings', label: 'Pricing & Passkeys' },
+                  { id: 'settings', label: 'Settings & Passkeys' },
                 ] as const
               ).map((tab) => (
                 <button
@@ -583,6 +666,7 @@ export function AdminDashboardPage({ onNavigateHome }: AdminDashboardPageProps) 
             {activeTab === 'purchase' && (
               <AdminPurchaseForm
                 overview={overview}
+                boardSlug={boardSlug}
                 onSuccess={(updated, message) => {
                   setOverview(updated);
                   syncDraftsFromOverview(updated);
@@ -600,10 +684,10 @@ export function AdminDashboardPage({ onNavigateHome }: AdminDashboardPageProps) 
                 >
                   <div className="pb-4 border-b border-hairline">
                     <h2 className="font-display text-2xl font-bold text-ink">
-                      Update Quarter Scores
+                      Update Shared Quarter Scores
                     </h2>
                     <p className="text-xs sm:text-sm text-ink-muted mt-0.5">
-                      Enter cumulative scores as each quarter finishes. Winners and prize amounts recalculate automatically.
+                      Scores sync across all team boards sharing this database. Enter cumulative scores as each quarter finishes—winners recalculate automatically.
                     </p>
                   </div>
 
@@ -712,7 +796,7 @@ export function AdminDashboardPage({ onNavigateHome }: AdminDashboardPageProps) 
                       <div>
                         <div className="flex items-center justify-between gap-2 pb-4 border-b border-hairline">
                           <h2 className="font-display text-2xl font-bold text-ink">
-                            0–9 Axis Numbers
+                            {overview.config.orgName} 0–9 Numbers
                           </h2>
                           <span className="font-mono text-xs font-semibold text-field-800 dark:text-field-300 inline-flex items-center gap-1">
                             <Lock className="w-3.5 h-3.5" aria-hidden="true" />
@@ -722,8 +806,10 @@ export function AdminDashboardPage({ onNavigateHome }: AdminDashboardPageProps) 
 
                         <p className="text-xs sm:text-sm text-ink-muted mt-4 leading-relaxed">
                           {hasPinned
-                            ? `${pinnedCols} ${overview.config.teamAName} and ${pinnedRows} ${overview.config.teamBName} digit(s) already revealed by America Mode will stay pinned in place. Locking cryptographically shuffles the remaining unused 0–9 digits into the ? slots.`
-                            : 'Once squares are filled (or right before kickoff), draw and permanently lock random 0–9 digits for both teams. Any America Mode digits revealed beforehand stay pinned in place.'}
+                            ? `${pinnedCols} ${overview.config.teamAName} and ${pinnedRows} ${overview.config.teamBName} digit(s) already revealed by ${overview.config.customPickLabel} will stay pinned in place. Locking cryptographically shuffles the remaining unused 0–9 digits into the ? slots for ${overview.config.orgName}.`
+                            : overview.config.customPickEnabled
+                              ? `Once squares are filled (or right before kickoff), draw and permanently lock random 0–9 digits for ${overview.config.orgName}. Any ${overview.config.customPickLabel} digits revealed beforehand stay pinned in place.`
+                              : `Once squares are filled (or right before kickoff), draw and permanently lock random 0–9 digits for ${overview.config.orgName}. These axis numbers are independent of any other team board.`}
                         </p>
 
                         <div className="mt-5 space-y-4">
@@ -780,7 +866,7 @@ export function AdminDashboardPage({ onNavigateHome }: AdminDashboardPageProps) 
                       <div className="pt-4 border-t border-hairline">
                         {overview.config.numbersLocked ? (
                           <p className="text-xs text-field-800 dark:text-field-300 font-medium">
-                            Axis numbers are permanently locked for this game. Quarter winners now highlight automatically on the public grid.
+                            Axis numbers are permanently locked for {overview.config.orgName}. Quarter winners now highlight automatically on the public grid.
                           </p>
                         ) : !confirmLockNumbers ? (
                           <button
@@ -798,7 +884,10 @@ export function AdminDashboardPage({ onNavigateHome }: AdminDashboardPageProps) 
                         ) : (
                           <div className="rounded-lg bg-gold-50 dark:bg-[#2a2310] border border-gold-500 p-4 space-y-3">
                             <p className="text-xs text-ink font-medium">
-                              Confirm lock? {hasPinned ? 'Revealed America Mode digits stay fixed and all remaining ? slots will be filled permanently.' : 'Once drawn, all 0–9 numbers are visible to everyone and cannot be reshuffled unless you reset the board.'}
+                              Confirm lock?{' '}
+                              {hasPinned
+                                ? `Revealed ${overview.config.customPickLabel} digits stay fixed and all remaining ? slots will be filled permanently.`
+                                : 'Once drawn, all 0–9 numbers are visible to everyone and cannot be reshuffled unless you reset this board.'}
                             </p>
                             <div className="flex items-center gap-2">
                               <button
@@ -835,7 +924,7 @@ export function AdminDashboardPage({ onNavigateHome }: AdminDashboardPageProps) 
                       Past Transactions
                     </h2>
                     <p className="text-xs text-ink-muted mt-0.5">
-                      Complete audit trail of recorded donations, assigned squares, and fundraiser splits.
+                      Complete audit trail of recorded donations, assigned squares, and fundraiser splits for {overview.config.orgName}.
                     </p>
                   </div>
 
@@ -854,18 +943,20 @@ export function AdminDashboardPage({ onNavigateHome }: AdminDashboardPageProps) 
                       />
                     </div>
 
-                    <select
-                      value={txModeFilter}
-                      onChange={(e) =>
-                        setTxModeFilter(e.target.value as 'all' | 'standard' | 'america_mode')
-                      }
-                      aria-label="Filter transactions by mode"
-                      className="h-10 px-3 rounded-lg border border-hairline bg-surface text-xs sm:text-sm text-ink focus:border-field-800 dark:focus:border-gold-400 focus:outline-none"
-                    >
-                      <option value="all">All Modes</option>
-                      <option value="standard">Standard Random</option>
-                      <option value="america_mode">America Mode</option>
-                    </select>
+                    {showCustomPickFilter && (
+                      <select
+                        value={effectiveTxModeFilter}
+                        onChange={(e) =>
+                          setTxModeFilter(e.target.value as 'all' | 'standard' | 'america_mode')
+                        }
+                        aria-label="Filter transactions by mode"
+                        className="h-10 px-3 rounded-lg border border-hairline bg-surface text-xs sm:text-sm text-ink focus:border-field-800 dark:focus:border-gold-400 focus:outline-none"
+                      >
+                        <option value="all">All Modes</option>
+                        <option value="standard">Standard Random</option>
+                        <option value="america_mode">{overview.config.customPickLabel}</option>
+                      </select>
+                    )}
                   </div>
                 </div>
 
@@ -884,7 +975,7 @@ export function AdminDashboardPage({ onNavigateHome }: AdminDashboardPageProps) 
                           <th className="py-3 px-3">Method</th>
                           <th className="py-3 px-3 text-right">Paid</th>
                           <th className="py-3 px-3 text-right">Pot</th>
-                          <th className="py-3 pl-3 pr-5 text-right">Bobcats</th>
+                          <th className="py-3 pl-3 pr-5 text-right">{overview.config.orgName}</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-hairline">
@@ -911,7 +1002,7 @@ export function AdminDashboardPage({ onNavigateHome }: AdminDashboardPageProps) 
                                 }`}
                               >
                                 {tx.purchaseMode === 'america_mode'
-                                  ? 'America Mode'
+                                  ? overview.config.customPickLabel
                                   : `Standard (${tx.squareCount} sq)`}
                               </div>
                               <div className="font-mono text-[11px] text-ink-muted mt-0.5 tabular-nums">
@@ -948,156 +1039,295 @@ export function AdminDashboardPage({ onNavigateHome }: AdminDashboardPageProps) 
               </div>
             )}
 
-            {/* TAB 4: Variable Pricing, Venmo, Passkey Invite Links & Board Reset */}
+            {/* TAB 4: Branding, Custom Pick Mode, Pricing, Venmo, Passkey Invites & Board Reset */}
             {activeTab === 'settings' && (
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
                 <form
                   onSubmit={handleSaveSettings}
-                  className="lg:col-span-7 rounded-xl bg-surface border border-hairline p-5 sm:p-6 space-y-5"
+                  className="lg:col-span-7 rounded-xl bg-surface border border-hairline p-5 sm:p-6 space-y-6"
                 >
                   <div className="pb-4 border-b border-hairline">
                     <h2 className="font-display text-2xl font-bold text-ink">
-                      Variable Pricing &amp; Board Settings
+                      Board Settings &amp; Pricing
                     </h2>
                     <p className="text-xs sm:text-sm text-ink-muted mt-0.5">
-                      Adjust square prices, America Mode pricing, teams, quarter payout split, and Venmo QR details anytime.
+                      Customize branding, pricing, score-digit pick mode, contacts, and Venmo details for{' '}
+                      <strong className="text-ink">{overview.config.orgName}</strong> (subdomain{' '}
+                      <span className="font-mono text-ink">{overview.config.orgSubdomain}</span>).
                     </p>
                   </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                    <div>
-                      <label className="block text-xs font-medium text-ink-muted mb-1">
-                        Team A (Top Columns)
-                      </label>
-                      <input
-                        type="text"
-                        value={settingsDraft.teamAName}
-                        onChange={(e) =>
-                          setSettingsDraft((s) => ({ ...s, teamAName: e.target.value }))
-                        }
-                        className="w-full h-11 px-3.5 rounded-lg border border-hairline bg-surface text-sm text-ink focus:border-field-800 dark:focus:border-gold-400 focus:outline-none"
-                      />
+                  {/* Organization Branding */}
+                  <div className="space-y-3">
+                    <h3 className="text-xs font-semibold text-ink-muted uppercase tracking-wider">
+                      Team Branding (This Board Only)
+                    </h3>
+                    <div className="grid grid-cols-1 sm:grid-cols-6 gap-3.5">
+                      <div className="sm:col-span-4">
+                        <label className="block text-xs font-medium text-ink-muted mb-1">
+                          Team / Organization Name
+                        </label>
+                        <input
+                          type="text"
+                          value={settingsDraft.orgName}
+                          maxLength={50}
+                          onChange={(e) =>
+                            setSettingsDraft((s) => ({ ...s, orgName: e.target.value }))
+                          }
+                          className="w-full h-11 px-3.5 rounded-lg border border-hairline bg-surface text-sm text-ink focus:border-field-800 dark:focus:border-gold-400 focus:outline-none"
+                        />
+                      </div>
+                      <div className="sm:col-span-2">
+                        <label className="block text-xs font-medium text-ink-muted mb-1">
+                          Crest Letters (1–3)
+                        </label>
+                        <input
+                          type="text"
+                          value={settingsDraft.orgShortMark}
+                          maxLength={3}
+                          onChange={(e) =>
+                            setSettingsDraft((s) => ({
+                              ...s,
+                              orgShortMark: e.target.value.toUpperCase(),
+                            }))
+                          }
+                          placeholder="HS"
+                          className="w-full h-11 px-3.5 rounded-lg border border-hairline bg-surface font-mono text-sm uppercase text-ink focus:border-field-800 dark:focus:border-gold-400 focus:outline-none"
+                        />
+                      </div>
+                      <div className="sm:col-span-3">
+                        <label className="block text-xs font-medium text-ink-muted mb-1">
+                          Fundraiser Subtitle
+                        </label>
+                        <input
+                          type="text"
+                          value={settingsDraft.orgSubtitle}
+                          maxLength={90}
+                          onChange={(e) =>
+                            setSettingsDraft((s) => ({ ...s, orgSubtitle: e.target.value }))
+                          }
+                          className="w-full h-11 px-3.5 rounded-lg border border-hairline bg-surface text-sm text-ink focus:border-field-800 dark:focus:border-gold-400 focus:outline-none"
+                        />
+                      </div>
+                      <div className="sm:col-span-3">
+                        <label className="block text-xs font-medium text-ink-muted mb-1">
+                          Fundraiser Cause Note
+                        </label>
+                        <input
+                          type="text"
+                          value={settingsDraft.fundraiserNote}
+                          maxLength={90}
+                          onChange={(e) =>
+                            setSettingsDraft((s) => ({ ...s, fundraiserNote: e.target.value }))
+                          }
+                          placeholder="Gear, travel & tournament fees"
+                          className="w-full h-11 px-3.5 rounded-lg border border-hairline bg-surface text-sm text-ink focus:border-field-800 dark:focus:border-gold-400 focus:outline-none"
+                        />
+                      </div>
                     </div>
-                    <div>
-                      <label className="block text-xs font-medium text-ink-muted mb-1">
-                        Team B (Left Rows)
-                      </label>
-                      <input
-                        type="text"
-                        value={settingsDraft.teamBName}
-                        onChange={(e) =>
-                          setSettingsDraft((s) => ({ ...s, teamBName: e.target.value }))
-                        }
-                        className="w-full h-11 px-3.5 rounded-lg border border-hairline bg-surface text-sm text-ink focus:border-field-800 dark:focus:border-gold-400 focus:outline-none"
-                      />
-                    </div>
+                  </div>
 
-                    <div>
-                      <label className="block text-xs font-medium text-ink-muted mb-1">
-                        Regular Square Price ($)
-                      </label>
+                  {/* Custom Score-Digit Pick Mode Toggle */}
+                  <div className="rounded-xl border border-hairline bg-chalk/60 p-4 space-y-4">
+                    <label className="flex items-start gap-3 cursor-pointer min-h-[44px]">
                       <input
-                        type="number"
-                        min={1}
-                        step="0.01"
-                        value={settingsDraft.squarePriceDollars}
-                        onChange={(e) =>
-                          setSettingsDraft((s) => ({ ...s, squarePriceDollars: e.target.value }))
-                        }
-                        className="w-full h-11 px-3.5 rounded-lg border border-hairline bg-surface font-mono text-sm text-ink tabular-nums focus:border-field-800 dark:focus:border-gold-400 focus:outline-none"
-                      />
-                    </div>
-
-                    <div>
-                      <label className="block text-xs font-medium text-ink-muted mb-1">
-                        America Mode Price ($)
-                      </label>
-                      <input
-                        type="number"
-                        min={1}
-                        step="0.01"
-                        value={settingsDraft.americaModePriceDollars}
+                        type="checkbox"
+                        checked={settingsDraft.customPickEnabled}
                         onChange={(e) =>
                           setSettingsDraft((s) => ({
                             ...s,
-                            americaModePriceDollars: e.target.value,
+                            customPickEnabled: e.target.checked,
                           }))
                         }
-                        className="w-full h-11 px-3.5 rounded-lg border border-hairline bg-surface font-mono text-sm text-ink tabular-nums focus:border-field-800 dark:focus:border-gold-400 focus:outline-none"
+                        className="mt-1 w-5 h-5 accent-field-800 dark:accent-gold-400 shrink-0 cursor-pointer"
                       />
-                    </div>
+                      <div>
+                        <div className="text-sm font-semibold text-ink">
+                          Enable Custom Score-Digit Picks
+                        </div>
+                        <p className="text-xs text-ink-muted mt-0.5 leading-relaxed">
+                          Allow supporters to pay a higher price to pick their exact last-digit score pairing (e.g. _4 / _7) and reveal those digits early on the grid. 100% of those proceeds support {settingsDraft.orgName || overview.config.orgName}.
+                        </p>
+                      </div>
+                    </label>
 
-                    <div>
-                      <label className="block text-xs font-medium text-ink-muted mb-1">
-                        Prize Pot Split on Regular Squares (%)
-                      </label>
-                      <input
-                        type="number"
-                        min={0}
-                        max={100}
-                        value={settingsDraft.potSplitPercent}
-                        onChange={(e) =>
-                          setSettingsDraft((s) => ({ ...s, potSplitPercent: e.target.value }))
-                        }
-                        className="w-full h-11 px-3.5 rounded-lg border border-hairline bg-surface font-mono text-sm text-ink tabular-nums focus:border-field-800 dark:focus:border-gold-400 focus:outline-none"
-                      />
-                    </div>
+                    {settingsDraft.customPickEnabled && (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 pt-3 border-t border-hairline">
+                        <div>
+                          <label className="block text-xs font-medium text-ink-muted mb-1">
+                            Feature Display Name
+                          </label>
+                          <input
+                            type="text"
+                            value={settingsDraft.customPickLabel}
+                            maxLength={40}
+                            onChange={(e) =>
+                              setSettingsDraft((s) => ({
+                                ...s,
+                                customPickLabel: e.target.value,
+                              }))
+                            }
+                            placeholder={DEFAULT_CUSTOM_PICK_LABEL}
+                            className="w-full h-11 px-3.5 rounded-lg border border-hairline bg-surface text-sm text-ink focus:border-field-800 dark:focus:border-gold-400 focus:outline-none"
+                          />
+                        </div>
 
-                    <div>
-                      <label className="block text-xs font-medium text-ink-muted mb-1">
-                        Venmo Handle
-                      </label>
-                      <input
-                        type="text"
-                        value={settingsDraft.venmoHandle}
-                        onChange={(e) =>
-                          setSettingsDraft((s) => ({ ...s, venmoHandle: e.target.value }))
-                        }
-                        className="w-full h-11 px-3.5 rounded-lg border border-hairline bg-surface font-mono text-sm text-ink focus:border-field-800 dark:focus:border-gold-400 focus:outline-none"
-                      />
-                    </div>
+                        <div>
+                          <label className="block text-xs font-medium text-ink-muted mb-1">
+                            {settingsDraft.customPickLabel.trim() || DEFAULT_CUSTOM_PICK_LABEL} Price ($)
+                          </label>
+                          <input
+                            type="number"
+                            min={1}
+                            step="0.01"
+                            value={settingsDraft.americaModePriceDollars}
+                            onChange={(e) =>
+                              setSettingsDraft((s) => ({
+                                ...s,
+                                americaModePriceDollars: e.target.value,
+                              }))
+                            }
+                            className="w-full h-11 px-3.5 rounded-lg border border-hairline bg-surface font-mono text-sm text-ink tabular-nums focus:border-field-800 dark:focus:border-gold-400 focus:outline-none"
+                          />
+                        </div>
+                      </div>
+                    )}
+                  </div>
 
-                    <div className="sm:col-span-2">
-                      <label className="block text-xs font-medium text-ink-muted mb-1">
-                        Venmo URL (Generates Live Public QR Code)
-                      </label>
-                      <input
-                        type="url"
-                        value={settingsDraft.venmoUrl}
-                        onChange={(e) =>
-                          setSettingsDraft((s) => ({ ...s, venmoUrl: e.target.value }))
-                        }
-                        placeholder="https://venmo.com/u/YourHandle"
-                        className="w-full h-11 px-3.5 rounded-lg border border-hairline bg-surface text-sm text-ink focus:border-field-800 dark:focus:border-gold-400 focus:outline-none"
-                      />
+                  {/* Shared Game Matchup */}
+                  <div className="space-y-3">
+                    <div className="flex items-baseline justify-between gap-2">
+                      <h3 className="text-xs font-semibold text-ink-muted uppercase tracking-wider">
+                        Shared Game Matchup
+                      </h3>
+                      <span className="text-[11px] text-ink-muted">
+                        Applies to all team boards
+                      </span>
                     </div>
-
-                    <div>
-                      <label className="block text-xs font-medium text-ink-muted mb-1">
-                        Primary Contact Name
-                      </label>
-                      <input
-                        type="text"
-                        value={settingsDraft.contactPrimary}
-                        onChange={(e) =>
-                          setSettingsDraft((s) => ({ ...s, contactPrimary: e.target.value }))
-                        }
-                        className="w-full h-11 px-3.5 rounded-lg border border-hairline bg-surface text-sm text-ink focus:border-field-800 dark:focus:border-gold-400 focus:outline-none"
-                      />
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                      <div>
+                        <label className="block text-xs font-medium text-ink-muted mb-1">
+                          Team A (Top Columns)
+                        </label>
+                        <input
+                          type="text"
+                          value={settingsDraft.teamAName}
+                          onChange={(e) =>
+                            setSettingsDraft((s) => ({ ...s, teamAName: e.target.value }))
+                          }
+                          className="w-full h-11 px-3.5 rounded-lg border border-hairline bg-surface text-sm text-ink focus:border-field-800 dark:focus:border-gold-400 focus:outline-none"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-medium text-ink-muted mb-1">
+                          Team B (Left Rows)
+                        </label>
+                        <input
+                          type="text"
+                          value={settingsDraft.teamBName}
+                          onChange={(e) =>
+                            setSettingsDraft((s) => ({ ...s, teamBName: e.target.value }))
+                          }
+                          className="w-full h-11 px-3.5 rounded-lg border border-hairline bg-surface text-sm text-ink focus:border-field-800 dark:focus:border-gold-400 focus:outline-none"
+                        />
+                      </div>
                     </div>
+                  </div>
 
-                    <div>
-                      <label className="block text-xs font-medium text-ink-muted mb-1">
-                        Secondary Contact Name
-                      </label>
-                      <input
-                        type="text"
-                        value={settingsDraft.contactSecondary}
-                        onChange={(e) =>
-                          setSettingsDraft((s) => ({ ...s, contactSecondary: e.target.value }))
-                        }
-                        className="w-full h-11 px-3.5 rounded-lg border border-hairline bg-surface text-sm text-ink focus:border-field-800 dark:focus:border-gold-400 focus:outline-none"
-                      />
+                  {/* Pricing, Venmo & Contacts */}
+                  <div className="space-y-3">
+                    <h3 className="text-xs font-semibold text-ink-muted uppercase tracking-wider">
+                      Pricing, Venmo &amp; Contacts
+                    </h3>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                      <div>
+                        <label className="block text-xs font-medium text-ink-muted mb-1">
+                          Regular Square Price ($)
+                        </label>
+                        <input
+                          type="number"
+                          min={1}
+                          step="0.01"
+                          value={settingsDraft.squarePriceDollars}
+                          onChange={(e) =>
+                            setSettingsDraft((s) => ({ ...s, squarePriceDollars: e.target.value }))
+                          }
+                          className="w-full h-11 px-3.5 rounded-lg border border-hairline bg-surface font-mono text-sm text-ink tabular-nums focus:border-field-800 dark:focus:border-gold-400 focus:outline-none"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-medium text-ink-muted mb-1">
+                          Prize Pot Split on Regular Squares (%)
+                        </label>
+                        <input
+                          type="number"
+                          min={0}
+                          max={100}
+                          value={settingsDraft.potSplitPercent}
+                          onChange={(e) =>
+                            setSettingsDraft((s) => ({ ...s, potSplitPercent: e.target.value }))
+                          }
+                          className="w-full h-11 px-3.5 rounded-lg border border-hairline bg-surface font-mono text-sm text-ink tabular-nums focus:border-field-800 dark:focus:border-gold-400 focus:outline-none"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-medium text-ink-muted mb-1">
+                          Venmo Handle
+                        </label>
+                        <input
+                          type="text"
+                          value={settingsDraft.venmoHandle}
+                          onChange={(e) =>
+                            setSettingsDraft((s) => ({ ...s, venmoHandle: e.target.value }))
+                          }
+                          className="w-full h-11 px-3.5 rounded-lg border border-hairline bg-surface font-mono text-sm text-ink focus:border-field-800 dark:focus:border-gold-400 focus:outline-none"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-medium text-ink-muted mb-1">
+                          Venmo URL (Generates Live QR Code)
+                        </label>
+                        <input
+                          type="url"
+                          value={settingsDraft.venmoUrl}
+                          onChange={(e) =>
+                            setSettingsDraft((s) => ({ ...s, venmoUrl: e.target.value }))
+                          }
+                          placeholder="https://venmo.com/u/YourHandle"
+                          className="w-full h-11 px-3.5 rounded-lg border border-hairline bg-surface text-sm text-ink focus:border-field-800 dark:focus:border-gold-400 focus:outline-none"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-medium text-ink-muted mb-1">
+                          Primary Contact Name
+                        </label>
+                        <input
+                          type="text"
+                          value={settingsDraft.contactPrimary}
+                          onChange={(e) =>
+                            setSettingsDraft((s) => ({ ...s, contactPrimary: e.target.value }))
+                          }
+                          className="w-full h-11 px-3.5 rounded-lg border border-hairline bg-surface text-sm text-ink focus:border-field-800 dark:focus:border-gold-400 focus:outline-none"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-medium text-ink-muted mb-1">
+                          Secondary Contact Name
+                        </label>
+                        <input
+                          type="text"
+                          value={settingsDraft.contactSecondary}
+                          onChange={(e) =>
+                            setSettingsDraft((s) => ({ ...s, contactSecondary: e.target.value }))
+                          }
+                          className="w-full h-11 px-3.5 rounded-lg border border-hairline bg-surface text-sm text-ink focus:border-field-800 dark:focus:border-gold-400 focus:outline-none"
+                        />
+                      </div>
                     </div>
                   </div>
 
@@ -1158,10 +1388,10 @@ export function AdminDashboardPage({ onNavigateHome }: AdminDashboardPageProps) 
                   <div className="rounded-xl bg-surface border border-hairline p-5 sm:p-6 space-y-5">
                     <div className="pb-3 border-b border-hairline">
                       <h2 className="font-display text-2xl font-bold text-ink">
-                        Organizer Passkeys
+                        {overview.config.orgName} Passkeys
                       </h2>
-                      <p className="text-xs text-ink-muted mt-0.5">
-                        Create a one-tap invite link so Doug (or another organizer) can add their passkey with a single tap.
+                      <p className="text-xs text-ink-muted mt-0.5 leading-relaxed">
+                        Passkeys here only unlock the <strong className="text-ink">{overview.config.orgName}</strong> admin console. Create a one-tap invite link for each co-organizer.
                       </p>
                     </div>
 
@@ -1198,14 +1428,14 @@ export function AdminDashboardPage({ onNavigateHome }: AdminDashboardPageProps) 
                         htmlFor="invite-passkey-name"
                         className="block text-xs font-semibold text-ink"
                       >
-                        Passkey Name for Invite Link
+                        Co-Organizer Name for Invite Link
                       </label>
                       <input
                         id="invite-passkey-name"
                         type="text"
                         value={newInviteName}
                         onChange={(e) => setNewInviteName(e.target.value)}
-                        placeholder="e.g. Doug Smith"
+                        placeholder="e.g. Co-Organizer Name"
                         maxLength={60}
                         className="w-full h-11 px-3.5 rounded-lg border border-hairline bg-surface text-sm text-ink placeholder:text-ink-muted/65 focus:border-field-800 dark:focus:border-gold-400 focus:outline-none"
                       />
@@ -1226,7 +1456,7 @@ export function AdminDashboardPage({ onNavigateHome }: AdminDashboardPageProps) 
                           One-time invite link for {generatedInvite.label}
                         </div>
                         <p className="text-xs text-field-900/80 dark:text-ink-muted leading-relaxed">
-                          Text or email this link to {generatedInvite.label}. He just taps it and clicks &ldquo;Create My Passkey.&rdquo; Works once and expires in 7 days.
+                          Text or email this link to {generatedInvite.label}. They just tap it and click &ldquo;Create My Passkey.&rdquo; Works once and expires in 7 days.
                         </p>
                         <input
                           type="text"
@@ -1292,10 +1522,10 @@ export function AdminDashboardPage({ onNavigateHome }: AdminDashboardPageProps) 
                   {/* Start Fresh / Reset Board */}
                   <div className="rounded-xl bg-surface border border-hairline p-5 sm:p-6 space-y-3">
                     <h3 className="font-display text-xl font-bold text-ink">
-                      Start Fresh Board
+                      Reset {overview.config.orgName} Board
                     </h3>
                     <p className="text-xs text-ink-muted leading-relaxed">
-                      Clear all current squares, supporters, transactions, and quarter scores to start a brand-new 0/100 fundraiser board (your pricing and passkeys stay intact).
+                      Clear all squares, supporters, transactions, and 0–9 axis numbers for <strong className="text-ink">{overview.config.orgName}</strong> to start fresh at 0/100. Shared quarter scores, your pricing, passkeys, and other team boards stay untouched.
                     </p>
                     {!confirmResetBoard ? (
                       <button
@@ -1304,12 +1534,12 @@ export function AdminDashboardPage({ onNavigateHome }: AdminDashboardPageProps) 
                         className="min-h-[42px] px-4 py-2 rounded-lg border border-red-200 dark:border-red-800/60 text-red-800 dark:text-red-300 text-xs font-semibold hover:bg-red-50 dark:hover:bg-red-950/50 transition-colors inline-flex items-center gap-2 cursor-pointer"
                       >
                         <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
-                        <span>Clear Board Data</span>
+                        <span>Clear {overview.config.orgName} Data</span>
                       </button>
                     ) : (
                       <div className="rounded-lg bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-800/60 p-3.5 space-y-2.5">
                         <p className="text-xs font-medium text-red-900 dark:text-red-200">
-                          Permanently wipe all squares, scores, and transactions?
+                          Permanently wipe all squares and transactions for {overview.config.orgName}?
                         </p>
                         <div className="flex items-center gap-2">
                           <button

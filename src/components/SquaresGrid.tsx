@@ -1,6 +1,7 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { BoardConfig, QuarterResult, SquareCell } from '../shared/types.ts';
 import { countRevealedAxisNumbers } from '../shared/americaMode.ts';
+import { formatContactList } from '../shared/orgs.ts';
 import {
   formatDollars,
   formatScoreEndingLabel,
@@ -39,6 +40,12 @@ export function SquaresGrid({
   const [filter, setFilter] = useState<GridFilter>('all');
   const [selectedSquare, setSelectedSquare] = useState<SquareCell | null>(null);
 
+  // Reset local filter & selected square when switching between boards
+  useEffect(() => {
+    setFilter('all');
+    setSelectedSquare(null);
+  }, [config.orgId]);
+
   const gridRows = useMemo(() => {
     const rows: SquareCell[][] = Array.from({ length: 10 }, () => []);
     for (const sq of squares) {
@@ -66,13 +73,17 @@ export function SquaresGrid({
     };
   }, [squares]);
 
+  const showCustomPickUi = config.customPickEnabled || counts.america > 0;
+  const effectiveFilter: GridFilter =
+    filter === 'america_mode' && !showCustomPickUi ? 'all' : filter;
+
   const revealedColCount = countRevealedAxisNumbers(config.colNumbers);
   const revealedRowCount = countRevealedAxisNumbers(config.rowNumbers);
   const hasPartialReveal = !config.numbersLocked && (revealedColCount > 0 || revealedRowCount > 0);
 
   const normalizedQuery = searchQuery.trim().toLowerCase();
   const hasAnyFilter =
-    filter !== 'all' ||
+    effectiveFilter !== 'all' ||
     normalizedQuery.length > 0 ||
     highlightedSupporterId !== null ||
     highlightedSquareCoord !== null;
@@ -87,9 +98,9 @@ export function SquaresGrid({
     if (highlightedSupporterId !== null) {
       return cell.supporterId === highlightedSupporterId;
     }
-    if (filter === 'open' && cell.supporterId !== null) return false;
-    if (filter === 'taken' && cell.supporterId === null) return false;
-    if (filter === 'america_mode' && cell.purchaseMode !== 'america_mode') return false;
+    if (effectiveFilter === 'open' && cell.supporterId !== null) return false;
+    if (effectiveFilter === 'taken' && cell.supporterId === null) return false;
+    if (effectiveFilter === 'america_mode' && cell.purchaseMode !== 'america_mode') return false;
     if (normalizedQuery.length > 0) {
       return (cell.supporterName ?? '').toLowerCase().includes(normalizedQuery);
     }
@@ -105,7 +116,18 @@ export function SquaresGrid({
   const matchCount = useMemo(() => {
     if (!hasAnyFilter) return squares.length;
     return squares.filter((sq) => matchesActiveCriteria(sq)).length;
-  }, [squares, filter, normalizedQuery, highlightedSupporterId, highlightedSquareCoord]);
+  }, [squares, effectiveFilter, normalizedQuery, highlightedSupporterId, highlightedSquareCoord]);
+
+  const filterOptions: Array<{ key: GridFilter; label: string }> = [
+    { key: 'all', label: `All (${counts.all})` },
+    { key: 'open', label: `Open (${counts.open})` },
+    { key: 'taken', label: `Taken (${counts.taken})` },
+    ...(showCustomPickUi
+      ? [{ key: 'america_mode' as const, label: `${config.customPickLabel} (${counts.america})` }]
+      : []),
+  ];
+
+  const contactsDisplay = formatContactList(config.contactPrimary, config.contactSecondary);
 
   return (
     <section id="grid" aria-labelledby="grid-heading" className="scroll-mt-20">
@@ -122,8 +144,10 @@ export function SquaresGrid({
             {config.numbersLocked
               ? `${config.teamAName} across top, ${config.teamBName} down left`
               : hasPartialReveal
-                ? 'Gold axis numbers are live America Mode picks · Remaining ? digits lock before kickoff'
-                : 'America Mode picks reveal their score digits immediately · Remaining digits lock before kickoff'}
+                ? `Gold axis numbers are live ${config.customPickLabel} picks · Remaining ? digits lock before kickoff`
+                : config.customPickEnabled
+                  ? `${config.customPickLabel} picks reveal their score digits immediately · Remaining digits lock before kickoff`
+                  : 'Axis numbers will be randomly drawn and locked before kickoff'}
           </p>
         </div>
 
@@ -175,14 +199,7 @@ export function SquaresGrid({
           aria-label="Filter squares"
           className="inline-flex items-center gap-1 p-1 rounded-lg bg-surface border border-hairline overflow-x-auto max-w-full"
         >
-          {(
-            [
-              { key: 'all', label: `All (${counts.all})` },
-              { key: 'open', label: `Open (${counts.open})` },
-              { key: 'taken', label: `Taken (${counts.taken})` },
-              { key: 'america_mode', label: `America Mode (${counts.america})` },
-            ] as const
-          ).map((item) => (
+          {filterOptions.map((item) => (
             <button
               key={item.key}
               type="button"
@@ -191,7 +208,9 @@ export function SquaresGrid({
                 setFilter(item.key);
               }}
               className={`min-h-[36px] px-3 py-1.5 rounded-md text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                filter === item.key && highlightedSupporterId === null && highlightedSquareCoord === null
+                effectiveFilter === item.key &&
+                highlightedSupporterId === null &&
+                highlightedSquareCoord === null
                   ? 'bg-field-800 dark:bg-field-700 text-white'
                   : 'text-ink-muted hover:text-ink hover:bg-chalk'
               }`}
@@ -210,10 +229,12 @@ export function SquaresGrid({
             <span className="w-3 h-3 rounded-sm bg-field-100 dark:bg-field-900/70 border border-field-700/30 dark:border-field-600/50 inline-block" />
             Claimed
           </span>
-          <span className="inline-flex items-center gap-1.5">
-            <span className="w-3 h-3 rounded-sm bg-gold-100 dark:bg-[#352b11] border border-gold-500 inline-block" />
-            America Mode
-          </span>
+          {showCustomPickUi && (
+            <span className="inline-flex items-center gap-1.5">
+              <span className="w-3 h-3 rounded-sm bg-gold-100 dark:bg-[#352b11] border border-gold-500 inline-block" />
+              {config.customPickLabel}
+            </span>
+          )}
           <span className="inline-flex items-center gap-1.5">
             <span className="w-3 h-3 rounded-sm bg-field-800 dark:bg-field-700 border border-gold-500 inline-block" />
             Quarter Winner
@@ -270,7 +291,7 @@ export function SquaresGrid({
                     key={`col-header-${colIdx}`}
                     title={
                       isPreLockRevealed
-                        ? `${config.teamAName} _${digit} (revealed by America Mode)`
+                        ? `${config.teamAName} _${digit} (revealed by ${config.customPickLabel})`
                         : digit !== null
                           ? `${config.teamAName} _${digit}`
                           : 'Unrevealed column digit'
@@ -312,7 +333,7 @@ export function SquaresGrid({
                     <div
                       title={
                         isRowPreLockRevealed
-                          ? `${config.teamBName} _${rowDigit} (revealed by America Mode)`
+                          ? `${config.teamBName} _${rowDigit} (revealed by ${config.customPickLabel})`
                           : rowDigit !== null
                             ? `${config.teamBName} _${rowDigit}`
                             : 'Unrevealed row digit'
@@ -368,7 +389,7 @@ export function SquaresGrid({
                             config.colNumbers
                           )}: ${
                             cell.supporterName
-                              ? `${cell.supporterName}${isAmerica ? ' (America Mode)' : ''}`
+                              ? `${cell.supporterName}${isAmerica ? ` (${config.customPickLabel})` : ''}`
                               : 'Open'
                           }`}
                           className={`relative min-h-[60px] sm:min-h-[68px] p-1.5 border-b border-r last:border-r-0 border-hairline flex flex-col items-center justify-center text-center transition-all duration-150 cursor-pointer ${cellClasses} ${
@@ -383,11 +404,11 @@ export function SquaresGrid({
                         >
                           {isAmerica && !isWinner && (
                             <span
-                              title="America Mode Score Pick"
+                              title={`${config.customPickLabel} Score Pick`}
                               className="inline-flex items-center gap-0.5 text-[9px] font-mono font-bold text-gold-600 dark:text-gold-300 leading-none mb-0.5 tabular-nums"
                             >
                               <Star className="w-2.5 h-2.5 fill-gold-500 text-gold-600 dark:fill-gold-400 dark:text-gold-300" aria-hidden="true" />
-                              {hasBothDigits ? `${cellColDigit}–${cellRowDigit}` : 'AM'}
+                              {hasBothDigits ? `${cellColDigit}–${cellRowDigit}` : 'PICK'}
                             </span>
                           )}
 
@@ -478,7 +499,7 @@ export function SquaresGrid({
                   {selectedSquare.supporterId === null
                     ? 'Available to claim'
                     : selectedSquare.purchaseMode === 'america_mode'
-                      ? 'Claimed · America Mode Score Pick'
+                      ? `Claimed · ${config.customPickLabel}`
                       : 'Claimed · Random Draw'}
                 </span>
               </div>
@@ -517,15 +538,28 @@ export function SquaresGrid({
 
               {selectedSquare.supporterId === null && (
                 <p className="text-xs text-ink-muted leading-relaxed">
-                  Regular squares are assigned randomly for{' '}
-                  <strong className="text-ink font-mono">
-                    {formatDollars(config.squarePriceCents)}
-                  </strong>
-                  , or lock in your exact last-digit score pairing with America Mode for{' '}
-                  <strong className="text-ink font-mono">
-                    {formatDollars(config.americaModePriceCents)}
-                  </strong>{' '}
-                  (100% supports the Bobcats).
+                  {config.customPickEnabled ? (
+                    <>
+                      Regular squares are assigned randomly for{' '}
+                      <strong className="text-ink font-mono">
+                        {formatDollars(config.squarePriceCents)}
+                      </strong>
+                      , or lock in your exact last-digit score pairing with {config.customPickLabel} for{' '}
+                      <strong className="text-ink font-mono">
+                        {formatDollars(config.americaModePriceCents)}
+                      </strong>{' '}
+                      (100% supports {config.orgName}).
+                    </>
+                  ) : (
+                    <>
+                      Squares are assigned randomly for{' '}
+                      <strong className="text-ink font-mono">
+                        {formatDollars(config.squarePriceCents)}
+                      </strong>{' '}
+                      ({config.potSplitPercent}% prize pot / {100 - config.potSplitPercent}% supports{' '}
+                      {config.orgName}).
+                    </>
+                  )}
                 </p>
               )}
             </div>
@@ -537,7 +571,7 @@ export function SquaresGrid({
                   onClick={() => setSelectedSquare(null)}
                   className="flex-1 min-h-[44px] px-4 py-2.5 rounded-lg bg-field-800 dark:bg-field-700 text-white text-sm font-semibold text-center hover:bg-field-700 dark:hover:bg-field-600 transition-colors flex items-center justify-center"
                 >
-                  Contact Doug or Josh to Claim
+                  Contact {contactsDisplay} to Claim
                 </a>
               ) : (
                 <button

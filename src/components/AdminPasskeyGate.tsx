@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
 import { startAuthentication, startRegistration } from '@simplewebauthn/browser';
 import type { AuthStatusResponse, InviteStatusResponse } from '../shared/types.ts';
-import { BobcatsCrest } from './BobcatsCrest.tsx';
+import { apiUrl, getBoardHeaders } from '../lib/boardClient.ts';
+import { TeamCrest } from './TeamCrest.tsx';
 import { ThemeToggle } from './ThemeToggle.tsx';
 import {
   ArrowLeft,
@@ -14,6 +15,8 @@ import {
 } from 'lucide-react';
 
 interface AdminPasskeyGateProps {
+  boardSlug: string | null;
+  onSelectPreviewBoard: (slug: string) => void;
   initialInviteToken: string | null;
   sessionNotice?: string | null;
   onClearInviteToken: () => void;
@@ -22,6 +25,8 @@ interface AdminPasskeyGateProps {
 }
 
 export function AdminPasskeyGate({
+  boardSlug,
+  onSelectPreviewBoard,
   initialInviteToken,
   sessionNotice,
   onClearInviteToken,
@@ -54,13 +59,10 @@ export function AdminPasskeyGate({
       setError(null);
       try {
         if (initialInviteToken) {
-          const invRes = await fetch('/api/auth/passkey/invite-status', {
+          const invRes = await fetch(apiUrl('/api/auth/passkey/invite-status', boardSlug), {
             method: 'POST',
             credentials: 'include',
-            headers: {
-              'Content-Type': 'application/json',
-              'X-Requested-With': 'BobcatsAdmin',
-            },
+            headers: getBoardHeaders(boardSlug, { 'Content-Type': 'application/json' }),
             body: JSON.stringify({ inviteToken: initialInviteToken }),
           });
           const invData = (await invRes.json()) as InviteStatusResponse;
@@ -73,7 +75,7 @@ export function AdminPasskeyGate({
           return;
         }
 
-        const res = await fetch('/api/auth/status', { credentials: 'include' });
+        const res = await fetch(apiUrl('/api/auth/status', boardSlug), { credentials: 'include' });
         const data = (await res.json()) as AuthStatusResponse;
         if (!active) return;
         if (data.authenticated) {
@@ -94,7 +96,19 @@ export function AdminPasskeyGate({
     return () => {
       active = false;
     };
-  }, [initialInviteToken, onAuthenticated]);
+  }, [boardSlug, initialInviteToken, onAuthenticated]);
+
+  const activeOrgId = inviteInfo?.orgId ?? status?.orgId ?? 'bobcats';
+  const activeOrgName = inviteInfo?.orgName ?? status?.orgName ?? 'Organizer';
+  const activeOrgSubtitle =
+    inviteInfo?.orgSubtitle ?? status?.orgSubtitle ?? 'Super Bowl Squares Fundraiser';
+  const activeOrgShortMark = inviteInfo?.orgShortMark ?? status?.orgShortMark ?? 'SB';
+
+  useEffect(() => {
+    if (activeOrgName) {
+      document.title = `${activeOrgName} Admin · Super Bowl Squares`;
+    }
+  }, [activeOrgName]);
 
   function describeWebAuthnError(err: unknown): string {
     if (err instanceof Error) {
@@ -125,13 +139,10 @@ export function AdminPasskeyGate({
     setIframeBlocked(false);
 
     try {
-      const optRes = await fetch('/api/auth/passkey/register-options', {
+      const optRes = await fetch(apiUrl('/api/auth/passkey/register-options', boardSlug), {
         method: 'POST',
         credentials: 'include',
-        headers: {
-          'Content-Type': 'application/json',
-          'X-Requested-With': 'BobcatsAdmin',
-        },
+        headers: getBoardHeaders(boardSlug, { 'Content-Type': 'application/json' }),
         body: JSON.stringify({ inviteToken: initialInviteToken }),
       });
       const optData = await optRes.json();
@@ -141,13 +152,10 @@ export function AdminPasskeyGate({
 
       const attestation = await startRegistration({ optionsJSON: optData.options });
 
-      const verifyRes = await fetch('/api/auth/passkey/register-verify', {
+      const verifyRes = await fetch(apiUrl('/api/auth/passkey/register-verify', boardSlug), {
         method: 'POST',
         credentials: 'include',
-        headers: {
-          'Content-Type': 'application/json',
-          'X-Requested-With': 'BobcatsAdmin',
-        },
+        headers: getBoardHeaders(boardSlug, { 'Content-Type': 'application/json' }),
         body: JSON.stringify({
           challengeId: optData.challengeId,
           response: attestation,
@@ -175,13 +183,10 @@ export function AdminPasskeyGate({
     setIframeBlocked(false);
 
     try {
-      const optRes = await fetch('/api/auth/passkey/register-options', {
+      const optRes = await fetch(apiUrl('/api/auth/passkey/register-options', boardSlug), {
         method: 'POST',
         credentials: 'include',
-        headers: {
-          'Content-Type': 'application/json',
-          'X-Requested-With': 'BobcatsAdmin',
-        },
+        headers: getBoardHeaders(boardSlug, { 'Content-Type': 'application/json' }),
         body: JSON.stringify({ label: deviceLabel.trim() || 'Organizer Device' }),
       });
       const optData = await optRes.json();
@@ -191,13 +196,10 @@ export function AdminPasskeyGate({
 
       const attestation = await startRegistration({ optionsJSON: optData.options });
 
-      const verifyRes = await fetch('/api/auth/passkey/register-verify', {
+      const verifyRes = await fetch(apiUrl('/api/auth/passkey/register-verify', boardSlug), {
         method: 'POST',
         credentials: 'include',
-        headers: {
-          'Content-Type': 'application/json',
-          'X-Requested-With': 'BobcatsAdmin',
-        },
+        headers: getBoardHeaders(boardSlug, { 'Content-Type': 'application/json' }),
         body: JSON.stringify({
           challengeId: optData.challengeId,
           response: attestation,
@@ -223,13 +225,10 @@ export function AdminPasskeyGate({
     setIframeBlocked(false);
 
     try {
-      const optRes = await fetch('/api/auth/passkey/login-options', {
+      const optRes = await fetch(apiUrl('/api/auth/passkey/login-options', boardSlug), {
         method: 'POST',
         credentials: 'include',
-        headers: {
-          'Content-Type': 'application/json',
-          'X-Requested-With': 'BobcatsAdmin',
-        },
+        headers: getBoardHeaders(boardSlug, { 'Content-Type': 'application/json' }),
       });
       const optData = await optRes.json();
       if (!optRes.ok) {
@@ -238,13 +237,10 @@ export function AdminPasskeyGate({
 
       const assertion = await startAuthentication({ optionsJSON: optData.options });
 
-      const verifyRes = await fetch('/api/auth/passkey/login-verify', {
+      const verifyRes = await fetch(apiUrl('/api/auth/passkey/login-verify', boardSlug), {
         method: 'POST',
         credentials: 'include',
-        headers: {
-          'Content-Type': 'application/json',
-          'X-Requested-With': 'BobcatsAdmin',
-        },
+        headers: getBoardHeaders(boardSlug, { 'Content-Type': 'application/json' }),
         body: JSON.stringify({
           challengeId: optData.challengeId,
           response: assertion,
@@ -290,11 +286,49 @@ export function AdminPasskeyGate({
           <ThemeToggle />
         </div>
 
+        {/* Preview-Only Board Switcher */}
+        {!isInviteFlow && status?.previewBoards && status.previewBoards.length > 1 && (
+          <div className="mt-3 flex items-center justify-between gap-2 rounded-xl bg-surface border border-hairline px-3.5 py-2">
+            <span className="text-xs font-medium text-ink-muted">Team Admin:</span>
+            <div
+              role="group"
+              aria-label="Switch team admin preview"
+              className="inline-flex items-center gap-1 p-0.5 rounded-lg bg-chalk border border-hairline"
+            >
+              {status.previewBoards.map((org) => {
+                const isActive = org.id === status.orgId;
+                return (
+                  <button
+                    key={org.id}
+                    type="button"
+                    onClick={() => onSelectPreviewBoard(org.subdomain)}
+                    aria-pressed={isActive}
+                    className={`min-h-[32px] px-2.5 py-1 rounded-md text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                      isActive
+                        ? 'bg-field-800 dark:bg-field-700 text-white'
+                        : 'text-ink-muted hover:text-ink'
+                    }`}
+                  >
+                    {org.name}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
         <div className="mt-4 rounded-2xl bg-surface border border-hairline p-6 sm:p-8">
           <div className="flex items-center gap-4">
-            <BobcatsCrest className="w-14 h-14 border border-hairline p-1" />
+            <TeamCrest
+              orgId={activeOrgId}
+              orgName={activeOrgName}
+              shortMark={activeOrgShortMark}
+              className="w-14 h-14 border border-hairline p-1"
+            />
             <div>
-              <p className="text-xs font-medium text-field-800 dark:text-field-300">Bobcats Organizer Console</p>
+              <p className="text-xs font-medium text-field-800 dark:text-field-300">
+                {activeOrgName} Organizer Console
+              </p>
               <h1 className="font-display text-3xl font-bold text-ink tracking-tight">
                 {isInviteFlow && inviteInfo?.valid && inviteInfo.label
                   ? `Welcome, ${inviteInfo.label}`
@@ -312,14 +346,14 @@ export function AdminPasskeyGate({
             inviteInfo?.valid ? (
               <div className="mt-6 space-y-5">
                 <p className="text-sm text-ink-muted leading-relaxed">
-                  You&apos;ve been invited to help manage the Bobcats Super Bowl Squares board. Tap the button below once to save your passkey on this device and go straight to the admin panel.
+                  You&apos;ve been invited to help manage the <strong className="text-ink">{activeOrgName}</strong> Super Bowl Squares board. Tap the button below once to save your passkey on this device and go straight to the admin panel.
                 </p>
 
                 <button
                   type="button"
                   onClick={() => void handleAcceptInvite()}
                   disabled={busy}
-                  className="w-full min-h-[52px] px-4 py-3 rounded-lg bg-field-800 text-white text-base font-semibold hover:bg-field-700 disabled:opacity-60 transition-colors inline-flex items-center justify-center gap-2.5 cursor-pointer"
+                  className="w-full min-h-[52px] px-4 py-3 rounded-lg bg-field-800 dark:bg-field-700 text-white text-base font-semibold hover:bg-field-700 dark:hover:bg-field-600 disabled:opacity-60 transition-colors inline-flex items-center justify-center gap-2.5 cursor-pointer"
                 >
                   <Fingerprint className="w-5 h-5" aria-hidden="true" />
                   <span>{busy ? 'Follow Your Device Prompt…' : 'Create My Passkey'}</span>
@@ -334,7 +368,7 @@ export function AdminPasskeyGate({
                 <button
                   type="button"
                   onClick={onClearInviteToken}
-                  className="w-full min-h-[46px] px-4 py-2.5 rounded-lg bg-field-800 text-white text-sm font-semibold hover:bg-field-700 transition-colors cursor-pointer"
+                  className="w-full min-h-[46px] px-4 py-2.5 rounded-lg bg-field-800 dark:bg-field-700 text-white text-sm font-semibold hover:bg-field-700 dark:hover:bg-field-600 transition-colors cursor-pointer"
                 >
                   Go to Passkey Sign-In
                 </button>
@@ -343,7 +377,7 @@ export function AdminPasskeyGate({
           ) : status && !status.hasPasskeys ? (
             <form onSubmit={handleRegisterFirstPasskey} className="mt-6 space-y-5">
               <div className="rounded-xl bg-field-50 dark:bg-field-900/40 border border-field-800/15 dark:border-field-600/40 p-4 text-xs sm:text-sm text-field-900 dark:text-field-300 leading-relaxed">
-                <strong>First-Time Organizer Setup:</strong> No passkeys are registered yet. Register your device passkey to claim admin access. Afterward, you can generate a 1-tap invite link inside the panel for Doug.
+                <strong>First-Time Organizer Setup ({activeOrgName}):</strong> No passkeys are registered for this team yet. Register your device passkey to claim admin access. Afterward, you can generate 1-tap invite links inside the panel for your co-organizers.
               </div>
 
               <div>
@@ -376,7 +410,7 @@ export function AdminPasskeyGate({
           ) : (
             <div className="mt-6 space-y-5">
               <p className="text-sm text-ink-muted leading-relaxed">
-                Sign in once with your passkey—your browser will stay logged in for 30 days so you don&apos;t have to verify every visit.
+                Sign in once with your <strong className="text-ink">{activeOrgName}</strong> organizer passkey—your browser will stay logged in for 30 days.
               </p>
 
               <button
@@ -443,7 +477,7 @@ export function AdminPasskeyGate({
       </div>
 
       <p className="text-center text-xs text-ink-muted mt-8">
-        Bobcats Softball Fundraiser · WebAuthn FIDO2 Passkey Protected
+        {activeOrgSubtitle} · WebAuthn FIDO2 Passkey Protected
       </p>
     </div>
   );

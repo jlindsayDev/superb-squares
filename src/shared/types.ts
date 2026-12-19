@@ -2,7 +2,22 @@ export type PurchaseMode = 'standard' | 'america_mode';
 
 export type QuarterKey = 'Q1' | 'Q2' | 'Q3' | 'Q4';
 
+export interface OrganizationSummary {
+  id: string;
+  subdomain: string;
+  name: string;
+  shortMark: string;
+}
+
 export interface BoardConfig {
+  orgId: string;
+  orgSubdomain: string;
+  orgName: string;
+  orgSubtitle: string;
+  orgShortMark: string;
+  fundraiserNote: string;
+  customPickEnabled: boolean;
+  customPickLabel: string;
   teamAName: string;
   teamBName: string;
   squarePriceCents: number;
@@ -77,6 +92,7 @@ export interface PublicBoardResponse {
   squares: SquareCell[];
   quarters: QuarterResult[];
   topSupporters: TopSupporter[];
+  previewBoards?: OrganizationSummary[];
 }
 
 export interface SupporterRecord {
@@ -121,6 +137,10 @@ export interface PasskeyInviteRecord {
 export interface InviteStatusResponse {
   valid: boolean;
   label: string | null;
+  orgId?: string;
+  orgName?: string;
+  orgSubtitle?: string;
+  orgShortMark?: string;
   error?: string;
 }
 
@@ -132,7 +152,12 @@ export interface AdminOverviewResponse extends PublicBoardResponse {
 }
 
 export interface AuthStatusResponse {
+  orgId: string;
+  orgName: string;
+  orgSubtitle: string;
+  orgShortMark: string;
   hasPasskeys: boolean;
   authenticated: boolean;
   passkeyLabel: string | null;
+  previewBoards?: OrganizationSummary[];
 }

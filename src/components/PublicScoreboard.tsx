@@ -33,7 +33,7 @@ export function PublicScoreboard({
           {config.numbersLocked
             ? 'Numbers locked · Click a quarter to spotlight its square'
             : hasPartialReveal
-              ? 'America Mode digits revealed early · Remaining digits lock before kickoff'
+              ? `${config.customPickLabel} digits revealed early · Remaining digits lock before kickoff`
               : 'Axis numbers will be drawn and locked before kickoff'}
         </p>
       </div>

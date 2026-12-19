@@ -7,6 +7,7 @@ import type {
   AdminOverviewResponse,
   BoardConfig,
   BoardStats,
+  OrganizationSummary,
   PasskeyRecord,
   PublicBoardResponse,
   PurchaseMode,
@@ -18,6 +19,12 @@ import type {
   TransactionRecord,
 } from '../src/shared/types.ts';
 import { parseAxisNumbersJson } from '../src/shared/americaMode.ts';
+import {
+  DEFAULT_CUSTOM_PICK_LABEL,
+  DEFAULT_ORG_SEEDS,
+  DEFAULT_ORG_SLUG,
+  normalizeOrgSlug,
+} from '../src/shared/orgs.ts';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const dataDir = path.resolve(__dirname, '..', 'data');
@@ -31,10 +38,6 @@ db.pragma('busy_timeout = 5000');
 db.pragma('journal_mode = WAL');
 db.pragma('foreign_keys = ON');
 
-// Apply Cloudflare D1-compatible SQLite schema
-const schemaSql = fs.readFileSync(path.join(__dirname, 'schema.sql'), 'utf-8');
-db.exec(schemaSql);
-
 const QUARTER_LABELS: Record<QuarterKey, string> = {
   Q1: '1st Quarter',
   Q2: 'Halftime',
@@ -42,41 +45,213 @@ const QUARTER_LABELS: Record<QuarterKey, string> = {
   Q4: 'Final Score',
 };
 
+function tableExists(name: string): boolean {
+  const row = db
+    .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?")
+    .get(name) as { name: string } | undefined;
+  return Boolean(row);
+}
+
+function columnExists(table: string, col: string): boolean {
+  const cols = db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>;
+  return cols.some((c) => c.name === col);
+}
+
+/**
+ * Safely upgrades any pre-existing single-org local SQLite DB to the multi-org schema
+ * without losing existing Bobcats data, passkeys, or scores.
+ */
+function migrateLegacySingleOrgIfNeeded(): void {
+  if (!tableExists('board_config') || tableExists('organizations')) {
+    return;
+  }
+
+  db.pragma('foreign_keys = OFF');
+  try {
+    const migrate = db.transaction(() => {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS game_state (
+          id INTEGER PRIMARY KEY CHECK (id = 1),
+          team_a_name TEXT NOT NULL DEFAULT 'Kansas City',
+          team_b_name TEXT NOT NULL DEFAULT 'Philadelphia',
+          updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+        );
+
+        INSERT OR IGNORE INTO game_state (id, team_a_name, team_b_name)
+        SELECT 1, team_a_name, team_b_name FROM board_config WHERE id = 1;
+
+        INSERT OR IGNORE INTO game_state (id, team_a_name, team_b_name)
+        VALUES (1, 'Kansas City', 'Philadelphia');
+
+        CREATE TABLE IF NOT EXISTS organizations (
+          id TEXT PRIMARY KEY,
+          subdomain TEXT UNIQUE NOT NULL,
+          name TEXT NOT NULL,
+          subtitle TEXT NOT NULL DEFAULT 'Super Bowl Squares Fundraiser',
+          short_mark TEXT NOT NULL DEFAULT 'SQ',
+          fundraiser_note TEXT NOT NULL DEFAULT 'Team gear, fields & tournament fees',
+          square_price_cents INTEGER NOT NULL DEFAULT 2000,
+          custom_pick_enabled INTEGER NOT NULL DEFAULT 0,
+          custom_pick_label TEXT NOT NULL DEFAULT 'Pick-Your-Numbers',
+          america_mode_price_cents INTEGER NOT NULL DEFAULT 10000,
+          pot_split_percent INTEGER NOT NULL DEFAULT 50,
+          numbers_locked INTEGER NOT NULL DEFAULT 0,
+          col_numbers_json TEXT,
+          row_numbers_json TEXT,
+          venmo_handle TEXT NOT NULL DEFAULT '@TeamFundraiser',
+          venmo_url TEXT NOT NULL DEFAULT 'https://venmo.com/',
+          contact_primary TEXT NOT NULL DEFAULT 'Organizer',
+          contact_secondary TEXT NOT NULL DEFAULT '',
+          q1_pct INTEGER NOT NULL DEFAULT 15,
+          q2_pct INTEGER NOT NULL DEFAULT 25,
+          q3_pct INTEGER NOT NULL DEFAULT 20,
+          q4_pct INTEGER NOT NULL DEFAULT 40,
+          created_at TEXT NOT NULL DEFAULT (datetime('now')),
+          updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+        );
+
+        INSERT OR IGNORE INTO organizations (
+          id, subdomain, name, subtitle, short_mark, fundraiser_note,
+          square_price_cents, custom_pick_enabled, custom_pick_label, america_mode_price_cents,
+          pot_split_percent, numbers_locked, col_numbers_json, row_numbers_json,
+          venmo_handle, venmo_url, contact_primary, contact_secondary,
+          q1_pct, q2_pct, q3_pct, q4_pct
+        )
+        SELECT
+          'bobcats', 'bobcats', 'Bobcats', 'Bobcats Softball Team Fundraiser', 'BC', 'Gear, fields & tournament fees',
+          square_price_cents, 1, 'America Mode', america_mode_price_cents,
+          pot_split_percent, numbers_locked, col_numbers_json, row_numbers_json,
+          venmo_handle, venmo_url, contact_primary, contact_secondary,
+          q1_pct, q2_pct, q3_pct, q4_pct
+        FROM board_config WHERE id = 1;
+      `);
+
+      for (const tbl of [
+        'supporters',
+        'transactions',
+        'admin_passkeys',
+        'admin_sessions',
+        'passkey_invites',
+      ]) {
+        if (tableExists(tbl) && !columnExists(tbl, 'org_id')) {
+          db.exec(`ALTER TABLE ${tbl} ADD COLUMN org_id TEXT NOT NULL DEFAULT 'bobcats';`);
+        }
+      }
+
+      if (tableExists('squares') && !columnExists('squares', 'org_id')) {
+        db.exec(`
+          CREATE TABLE squares_v2 (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            org_id TEXT NOT NULL DEFAULT 'bobcats',
+            row_index INTEGER NOT NULL CHECK (row_index >= 0 AND row_index <= 9),
+            col_index INTEGER NOT NULL CHECK (col_index >= 0 AND col_index <= 9),
+            supporter_id INTEGER,
+            transaction_id INTEGER,
+            purchase_mode TEXT CHECK (purchase_mode IN ('standard', 'america_mode')),
+            effective_from_quarter INTEGER NOT NULL DEFAULT 1,
+            assigned_at TEXT,
+            UNIQUE(org_id, row_index, col_index),
+            FOREIGN KEY (org_id) REFERENCES organizations(id) ON DELETE CASCADE,
+            FOREIGN KEY (supporter_id) REFERENCES supporters(id),
+            FOREIGN KEY (transaction_id) REFERENCES transactions(id)
+          );
+
+          INSERT INTO squares_v2 (
+            id, org_id, row_index, col_index, supporter_id, transaction_id,
+            purchase_mode, effective_from_quarter, assigned_at
+          )
+          SELECT
+            id, 'bobcats', row_index, col_index, supporter_id, transaction_id,
+            purchase_mode, effective_from_quarter, assigned_at
+          FROM squares;
+
+          DROP TABLE squares;
+          ALTER TABLE squares_v2 RENAME TO squares;
+        `);
+      }
+    });
+    migrate();
+  } finally {
+    db.pragma('foreign_keys = ON');
+  }
+}
+
+migrateLegacySingleOrgIfNeeded();
+
+// Apply multi-organization schema (idempotent)
+const schemaSql = fs.readFileSync(path.join(__dirname, 'schema.sql'), 'utf-8');
+db.exec(schemaSql);
+
+function ensureSquaresForOrg(orgId: string): void {
+  const countRow = db
+    .prepare('SELECT COUNT(*) as cnt FROM squares WHERE org_id = ?')
+    .get(orgId) as { cnt: number };
+  if (countRow.cnt >= 100) return;
+
+  const insertSquare = db.prepare(
+    'INSERT OR IGNORE INTO squares (org_id, row_index, col_index) VALUES (?, ?, ?)'
+  );
+  const seedGrid = db.transaction(() => {
+    for (let r = 0; r < 10; r++) {
+      for (let c = 0; c < 10; c++) {
+        insertSquare.run(orgId, r, c);
+      }
+    }
+  });
+  seedGrid();
+}
+
 function ensureBaseRows(): void {
-  const existingConfig = db.prepare('SELECT id FROM board_config WHERE id = 1').get();
-  if (!existingConfig) {
+  const existingGame = db.prepare('SELECT id FROM game_state WHERE id = 1').get();
+  if (!existingGame) {
     db.prepare(`
-      INSERT INTO board_config (
-        id, team_a_name, team_b_name, square_price_cents, america_mode_price_cents,
-        pot_split_percent, numbers_locked, col_numbers_json, row_numbers_json,
-        venmo_handle, venmo_url, contact_primary, contact_secondary,
-        q1_pct, q2_pct, q3_pct, q4_pct
-      ) VALUES (
-        1, 'Kansas City', 'Philadelphia', 2000, 10000,
-        50, 0, NULL, NULL,
-        '@BobcatsSoftball', 'https://venmo.com/u/BobcatsSoftball',
-        'Doug Smith', 'Josh Lindsay',
-        15, 25, 20, 40
-      )
+      INSERT INTO game_state (id, team_a_name, team_b_name)
+      VALUES (1, 'Kansas City', 'Philadelphia')
     `).run();
   }
 
-  const squareCountRow = db.prepare('SELECT COUNT(*) as cnt FROM squares').get() as { cnt: number };
-  if (squareCountRow.cnt === 0) {
-    const insertSquare = db.prepare('INSERT INTO squares (row_index, col_index) VALUES (?, ?)');
-    const seedGrid = db.transaction(() => {
-      for (let r = 0; r < 10; r++) {
-        for (let c = 0; c < 10; c++) {
-          insertSquare.run(r, c);
-        }
-      }
-    });
-    seedGrid();
+  const insertOrg = db.prepare(`
+    INSERT OR IGNORE INTO organizations (
+      id, subdomain, name, subtitle, short_mark, fundraiser_note,
+      square_price_cents, custom_pick_enabled, custom_pick_label, america_mode_price_cents,
+      pot_split_percent, numbers_locked, col_numbers_json, row_numbers_json,
+      venmo_handle, venmo_url, contact_primary, contact_secondary,
+      q1_pct, q2_pct, q3_pct, q4_pct
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, NULL, NULL, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+
+  for (const seed of DEFAULT_ORG_SEEDS) {
+    insertOrg.run(
+      seed.id,
+      seed.subdomain,
+      seed.name,
+      seed.subtitle,
+      seed.shortMark,
+      seed.fundraiserNote,
+      seed.squarePriceCents,
+      seed.customPickEnabled ? 1 : 0,
+      seed.customPickLabel,
+      seed.americaModePriceCents,
+      seed.potSplitPercent,
+      seed.venmoHandle,
+      seed.venmoUrl,
+      seed.contactPrimary,
+      seed.contactSecondary,
+      seed.q1Pct,
+      seed.q2Pct,
+      seed.q3Pct,
+      seed.q4Pct
+    );
+    ensureSquaresForOrg(seed.id);
   }
 
-  const quarterCountRow = db.prepare('SELECT COUNT(*) as cnt FROM quarter_scores').get() as { cnt: number };
+  const quarterCountRow = db
+    .prepare('SELECT COUNT(*) as cnt FROM quarter_scores')
+    .get() as { cnt: number };
   if (quarterCountRow.cnt === 0) {
-    const insertQuarter = db.prepare('INSERT INTO quarter_scores (quarter, team_a_score, team_b_score, is_finalized) VALUES (?, NULL, NULL, 0)');
+    const insertQuarter = db.prepare(
+      'INSERT INTO quarter_scores (quarter, team_a_score, team_b_score, is_finalized) VALUES (?, NULL, NULL, 0)'
+    );
     const seedQuarters = db.transaction(() => {
       for (const q of ['Q1', 'Q2', 'Q3', 'Q4'] as QuarterKey[]) {
         insertQuarter.run(q);
@@ -87,12 +262,18 @@ function ensureBaseRows(): void {
 }
 
 function seedStarterFundraiserIfEmpty(): void {
-  const txCount = (db.prepare('SELECT COUNT(*) as cnt FROM transactions').get() as { cnt: number }).cnt;
-  const supCount = (db.prepare('SELECT COUNT(*) as cnt FROM supporters').get() as { cnt: number }).cnt;
+  const txCount = (
+    db.prepare("SELECT COUNT(*) as cnt FROM transactions WHERE org_id = 'bobcats'").get() as {
+      cnt: number;
+    }
+  ).cnt;
+  const supCount = (
+    db.prepare("SELECT COUNT(*) as cnt FROM supporters WHERE org_id = 'bobcats'").get() as {
+      cnt: number;
+    }
+  ).cnt;
   if (txCount > 0 || supCount > 0) return;
 
-  // Seed an authentic early-stage Bobcats fundraiser so the grid, leaderboard,
-  // and America Mode showcase live state immediately (admins can clear anytime).
   const starterPurchases: Array<{
     name: string;
     contact: string;
@@ -185,22 +366,24 @@ function seedStarterFundraiserIfEmpty(): void {
     },
   ];
 
-  const insertSupporter = db.prepare('INSERT INTO supporters (name, contact) VALUES (?, ?)');
+  const insertSupporter = db.prepare(
+    'INSERT INTO supporters (org_id, name, contact) VALUES (?, ?, ?)'
+  );
   const insertTx = db.prepare(`
     INSERT INTO transactions (
-      supporter_id, purchase_mode, square_count, amount_paid_cents,
+      org_id, supporter_id, purchase_mode, square_count, amount_paid_cents,
       pot_cents, organizer_cents, payment_method, notes, created_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, datetime('now', ?))
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now', ?))
   `);
   const updateSquare = db.prepare(`
     UPDATE squares
     SET supporter_id = ?, transaction_id = ?, purchase_mode = ?, assigned_at = datetime('now', ?)
-    WHERE row_index = ? AND col_index = ?
+    WHERE org_id = ? AND row_index = ? AND col_index = ?
   `);
 
   const seed = db.transaction(() => {
     for (const item of starterPurchases) {
-      const supRes = insertSupporter.run(item.name, item.contact);
+      const supRes = insertSupporter.run('bobcats', item.name, item.contact);
       const supporterId = Number(supRes.lastInsertRowid);
       const squareCount = item.squares.length;
       const potCents =
@@ -211,6 +394,7 @@ function seedStarterFundraiserIfEmpty(): void {
       const offset = `-${item.minutesAgo} minutes`;
 
       const txRes = insertTx.run(
+        'bobcats',
         supporterId,
         item.mode,
         squareCount,
@@ -224,13 +408,10 @@ function seedStarterFundraiserIfEmpty(): void {
       const txId = Number(txRes.lastInsertRowid);
 
       for (const [r, c] of item.squares) {
-        updateSquare.run(supporterId, txId, item.mode, offset, r, c);
+        updateSquare.run(supporterId, txId, item.mode, offset, 'bobcats', r, c);
       }
     }
 
-    // Reveal axis digits for the two starter America Mode picks:
-    // Sarah Jenkins at (row 4, col 4) => Team A _4 / Team B _0
-    // Hannah Brooks at (row 7, col 7) => Team A _7 / Team B _7
     const initialCols: (number | null)[] = Array(10).fill(null);
     const initialRows: (number | null)[] = Array(10).fill(null);
     initialCols[4] = 4;
@@ -238,9 +419,9 @@ function seedStarterFundraiserIfEmpty(): void {
     initialCols[7] = 7;
     initialRows[7] = 7;
     db.prepare(`
-      UPDATE board_config
+      UPDATE organizations
       SET col_numbers_json = ?, row_numbers_json = ?, updated_at = datetime('now')
-      WHERE id = 1
+      WHERE id = 'bobcats'
     `).run(JSON.stringify(initialCols), JSON.stringify(initialRows));
   });
   seed();
@@ -249,10 +430,16 @@ function seedStarterFundraiserIfEmpty(): void {
 ensureBaseRows();
 seedStarterFundraiserIfEmpty();
 
-interface RawConfigRow {
-  team_a_name: string;
-  team_b_name: string;
+interface RawOrgRow {
+  id: string;
+  subdomain: string;
+  name: string;
+  subtitle: string;
+  short_mark: string;
+  fundraiser_note: string;
   square_price_cents: number;
+  custom_pick_enabled: number;
+  custom_pick_label: string;
   america_mode_price_cents: number;
   pot_split_percent: number;
   numbers_locked: number;
@@ -268,11 +455,60 @@ interface RawConfigRow {
   q4_pct: number;
 }
 
-export function getBoardConfig(): BoardConfig {
-  const row = db.prepare('SELECT * FROM board_config WHERE id = 1').get() as RawConfigRow;
+interface RawGameStateRow {
+  team_a_name: string;
+  team_b_name: string;
+}
+
+export function listOrganizations(): OrganizationSummary[] {
+  const rows = db
+    .prepare('SELECT id, subdomain, name, short_mark FROM organizations ORDER BY created_at ASC, id ASC')
+    .all() as Array<{ id: string; subdomain: string; name: string; short_mark: string }>;
+  return rows.map((r) => ({
+    id: r.id,
+    subdomain: r.subdomain,
+    name: r.name,
+    shortMark: r.short_mark,
+  }));
+}
+
+export function findOrganizationBySubdomain(subdomain: string): OrganizationSummary | null {
+  const slug = normalizeOrgSlug(subdomain);
+  if (!slug) return null;
+  const row = db
+    .prepare('SELECT id, subdomain, name, short_mark FROM organizations WHERE subdomain = ? OR id = ?')
+    .get(slug, slug) as { id: string; subdomain: string; name: string; short_mark: string } | undefined;
+  if (!row) return null;
   return {
-    teamAName: row.team_a_name,
-    teamBName: row.team_b_name,
+    id: row.id,
+    subdomain: row.subdomain,
+    name: row.name,
+    shortMark: row.short_mark,
+  };
+}
+
+export function getBoardConfig(orgId: string = DEFAULT_ORG_SLUG): BoardConfig {
+  const row = db
+    .prepare('SELECT * FROM organizations WHERE id = ?')
+    .get(orgId) as RawOrgRow | undefined;
+  if (!row) {
+    throw new Error(`ORGANIZATION_NOT_FOUND:${orgId}`);
+  }
+  const game = db
+    .prepare('SELECT team_a_name, team_b_name FROM game_state WHERE id = 1')
+    .get() as RawGameStateRow;
+
+  return {
+    orgId: row.id,
+    orgSubdomain: row.subdomain,
+    orgName: row.name,
+    orgSubtitle: row.subtitle,
+    orgShortMark: row.short_mark,
+    fundraiserNote: row.fundraiser_note,
+    customPickEnabled: row.custom_pick_enabled === 1,
+    customPickLabel: row.custom_pick_label || DEFAULT_CUSTOM_PICK_LABEL,
+    teamAName: game.team_a_name,
+    teamBName: game.team_b_name,
     squarePriceCents: row.square_price_cents,
     americaModePriceCents: row.america_mode_price_cents,
     potSplitPercent: row.pot_split_percent,
@@ -290,8 +526,12 @@ export function getBoardConfig(): BoardConfig {
   };
 }
 
-export function getPublicBoard(): PublicBoardResponse {
-  const config = getBoardConfig();
+export function getPublicBoard(
+  orgId: string,
+  includePreviewBoards = false
+): PublicBoardResponse {
+  ensureSquaresForOrg(orgId);
+  const config = getBoardConfig(orgId);
 
   const rawSquares = db
     .prepare(`
@@ -304,10 +544,11 @@ export function getPublicBoard(): PublicBoardResponse {
         sq.purchase_mode,
         sq.assigned_at
       FROM squares sq
-      LEFT JOIN supporters sup ON sup.id = sq.supporter_id
+      LEFT JOIN supporters sup ON sup.id = sq.supporter_id AND sup.org_id = sq.org_id
+      WHERE sq.org_id = ?
       ORDER BY sq.row_index ASC, sq.col_index ASC
     `)
-    .all() as Array<{
+    .all(orgId) as Array<{
       id: number;
       row_index: number;
       col_index: number;
@@ -324,8 +565,9 @@ export function getPublicBoard(): PublicBoardResponse {
         COALESCE(SUM(pot_cents), 0) AS total_pot,
         COALESCE(SUM(organizer_cents), 0) AS total_organizer
       FROM transactions
+      WHERE org_id = ?
     `)
-    .get() as {
+    .get(orgId) as {
       total_collected: number;
       total_pot: number;
       total_organizer: number;
@@ -437,16 +679,16 @@ export function getPublicBoard(): PublicBoardResponse {
       SELECT
         s.id AS supporter_id,
         s.name,
-        COALESCE((SELECT COUNT(*) FROM squares sq WHERE sq.supporter_id = s.id), 0) AS total_squares,
-        COALESCE((SELECT COUNT(*) FROM squares sq WHERE sq.supporter_id = s.id AND sq.purchase_mode = 'standard'), 0) AS standard_squares,
-        COALESCE((SELECT COUNT(*) FROM squares sq WHERE sq.supporter_id = s.id AND sq.purchase_mode = 'america_mode'), 0) AS america_mode_squares,
-        COALESCE((SELECT SUM(t.amount_paid_cents) FROM transactions t WHERE t.supporter_id = s.id), 0) AS total_donated_cents
+        COALESCE((SELECT COUNT(*) FROM squares sq WHERE sq.org_id = s.org_id AND sq.supporter_id = s.id), 0) AS total_squares,
+        COALESCE((SELECT COUNT(*) FROM squares sq WHERE sq.org_id = s.org_id AND sq.supporter_id = s.id AND sq.purchase_mode = 'standard'), 0) AS standard_squares,
+        COALESCE((SELECT COUNT(*) FROM squares sq WHERE sq.org_id = s.org_id AND sq.supporter_id = s.id AND sq.purchase_mode = 'america_mode'), 0) AS america_mode_squares,
+        COALESCE((SELECT SUM(t.amount_paid_cents) FROM transactions t WHERE t.org_id = s.org_id AND t.supporter_id = s.id), 0) AS total_donated_cents
       FROM supporters s
-      WHERE EXISTS (SELECT 1 FROM transactions t WHERE t.supporter_id = s.id)
+      WHERE s.org_id = ? AND EXISTS (SELECT 1 FROM transactions t WHERE t.org_id = s.org_id AND t.supporter_id = s.id)
       ORDER BY total_donated_cents DESC, total_squares DESC, s.name ASC
       LIMIT 15
     `)
-    .all() as Array<{
+    .all(orgId) as Array<{
       supporter_id: number;
       name: string;
       total_squares: number;
@@ -470,11 +712,15 @@ export function getPublicBoard(): PublicBoardResponse {
     squares,
     quarters,
     topSupporters,
+    ...(includePreviewBoards ? { previewBoards: listOrganizations() } : {}),
   };
 }
 
-export function getAdminOverview(): AdminOverviewResponse {
-  const board = getPublicBoard();
+export function getAdminOverview(
+  orgId: string,
+  includePreviewBoards = false
+): AdminOverviewResponse {
+  const board = getPublicBoard(orgId, includePreviewBoards);
 
   const rawSupporters = db
     .prepare(`
@@ -483,12 +729,13 @@ export function getAdminOverview(): AdminOverviewResponse {
         s.name,
         s.contact,
         s.created_at,
-        COALESCE((SELECT COUNT(*) FROM squares sq WHERE sq.supporter_id = s.id), 0) AS total_squares,
-        COALESCE((SELECT SUM(t.amount_paid_cents) FROM transactions t WHERE t.supporter_id = s.id), 0) AS total_donated_cents
+        COALESCE((SELECT COUNT(*) FROM squares sq WHERE sq.org_id = s.org_id AND sq.supporter_id = s.id), 0) AS total_squares,
+        COALESCE((SELECT SUM(t.amount_paid_cents) FROM transactions t WHERE t.org_id = s.org_id AND t.supporter_id = s.id), 0) AS total_donated_cents
       FROM supporters s
+      WHERE s.org_id = ?
       ORDER BY s.name ASC
     `)
-    .all() as Array<{
+    .all(orgId) as Array<{
       id: number;
       name: string;
       contact: string;
@@ -522,10 +769,11 @@ export function getAdminOverview(): AdminOverviewResponse {
         t.notes,
         t.created_at
       FROM transactions t
-      JOIN supporters s ON s.id = t.supporter_id
+      JOIN supporters s ON s.id = t.supporter_id AND s.org_id = t.org_id
+      WHERE t.org_id = ?
       ORDER BY t.created_at DESC, t.id DESC
     `)
-    .all() as Array<{
+    .all(orgId) as Array<{
       id: number;
       supporter_id: number;
       supporter_name: string;
@@ -544,10 +792,10 @@ export function getAdminOverview(): AdminOverviewResponse {
     .prepare(`
       SELECT transaction_id, row_index, col_index
       FROM squares
-      WHERE transaction_id IS NOT NULL
+      WHERE org_id = ? AND transaction_id IS NOT NULL
       ORDER BY row_index ASC, col_index ASC
     `)
-    .all() as Array<{ transaction_id: number; row_index: number; col_index: number }>;
+    .all(orgId) as Array<{ transaction_id: number; row_index: number; col_index: number }>;
 
   const sqByTx = new Map<number, Array<{ rowIndex: number; colIndex: number }>>();
   for (const r of assignedSquaresRows) {
@@ -573,8 +821,8 @@ export function getAdminOverview(): AdminOverviewResponse {
   }));
 
   const rawPasskeys = db
-    .prepare('SELECT id, label, created_at, last_used_at FROM admin_passkeys ORDER BY created_at ASC')
-    .all() as Array<{
+    .prepare('SELECT id, label, created_at, last_used_at FROM admin_passkeys WHERE org_id = ? ORDER BY created_at ASC')
+    .all(orgId) as Array<{
       id: string;
       label: string;
       created_at: string;
@@ -592,10 +840,10 @@ export function getAdminOverview(): AdminOverviewResponse {
     .prepare(`
       SELECT id, label, created_at, expires_at
       FROM passkey_invites
-      WHERE used_at IS NULL AND expires_at > datetime('now')
+      WHERE org_id = ? AND used_at IS NULL AND expires_at > datetime('now')
       ORDER BY created_at DESC
     `)
-    .all() as Array<{
+    .all(orgId) as Array<{
       id: string;
       label: string;
       created_at: string;
@@ -633,20 +881,24 @@ export function hashToken(rawToken: string): string {
   return crypto.createHash('sha256').update(rawToken).digest('hex');
 }
 
-export function resetBoardData(): void {
+/**
+ * Clears only this organization's squares, transactions, supporters, and axis numbers.
+ * Shared quarter scores and other organizations' boards remain untouched.
+ */
+export function resetBoardData(orgId: string): void {
   const tx = db.transaction(() => {
     db.prepare(`
       UPDATE squares
       SET supporter_id = NULL, transaction_id = NULL, purchase_mode = NULL, assigned_at = NULL
-    `).run();
-    db.prepare('DELETE FROM transactions').run();
-    db.prepare('DELETE FROM supporters').run();
-    db.prepare('UPDATE quarter_scores SET team_a_score = NULL, team_b_score = NULL, is_finalized = 0').run();
+      WHERE org_id = ?
+    `).run(orgId);
+    db.prepare('DELETE FROM transactions WHERE org_id = ?').run(orgId);
+    db.prepare('DELETE FROM supporters WHERE org_id = ?').run(orgId);
     db.prepare(`
-      UPDATE board_config
+      UPDATE organizations
       SET numbers_locked = 0, col_numbers_json = NULL, row_numbers_json = NULL, updated_at = datetime('now')
-      WHERE id = 1
-    `).run();
+      WHERE id = ?
+    `).run(orgId);
   });
   tx();
 }

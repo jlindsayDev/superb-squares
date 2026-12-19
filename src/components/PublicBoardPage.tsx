@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { PublicBoardResponse, QuarterResult } from '../shared/types.ts';
+import { formatContactList } from '../shared/orgs.ts';
+import { apiUrl } from '../lib/boardClient.ts';
 import { formatDollars, getSafeExternalHref } from '../lib/format.ts';
-import { BobcatsCrest } from './BobcatsCrest.tsx';
+import { TeamCrest } from './TeamCrest.tsx';
 import { PublicScoreboard } from './PublicScoreboard.tsx';
 import { SquaresGrid } from './SquaresGrid.tsx';
 import { ThemeToggle } from './ThemeToggle.tsx';
@@ -9,10 +11,16 @@ import { VenmoQrCode } from './VenmoQrCode.tsx';
 import { Check, Copy, ExternalLink, Lock } from 'lucide-react';
 
 interface PublicBoardPageProps {
+  boardSlug: string | null;
+  onSelectPreviewBoard: (slug: string) => void;
   onNavigateAdmin: () => void;
 }
 
-export function PublicBoardPage({ onNavigateAdmin }: PublicBoardPageProps) {
+export function PublicBoardPage({
+  boardSlug,
+  onSelectPreviewBoard,
+  onNavigateAdmin,
+}: PublicBoardPageProps) {
   const [board, setBoard] = useState<PublicBoardResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -27,29 +35,45 @@ export function PublicBoardPage({ onNavigateAdmin }: PublicBoardPageProps) {
   const [activeQuarter, setActiveQuarter] = useState<string | null>(null);
   const [copiedHandle, setCopiedHandle] = useState(false);
 
-  const fetchBoard = useCallback(async (isRefresh = false) => {
-    try {
-      if (isRefresh) setRefreshing(true);
-      else setLoading(true);
-      setError(null);
+  const fetchBoard = useCallback(
+    async (isRefresh = false) => {
+      try {
+        if (isRefresh) setRefreshing(true);
+        else setLoading(true);
+        setError(null);
 
-      const res = await fetch('/api/board');
-      if (!res.ok) {
-        throw new Error('Could not load the Super Bowl Squares board.');
+        const res = await fetch(apiUrl('/api/board', boardSlug));
+        if (!res.ok) {
+          const payload = await res.json().catch(() => ({}));
+          throw new Error(
+            (payload as { error?: string }).error || 'Could not load the Super Bowl Squares board.'
+          );
+        }
+        const data = (await res.json()) as PublicBoardResponse;
+        setBoard(data);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Unable to connect to the server.');
+      } finally {
+        setLoading(false);
+        setRefreshing(false);
       }
-      const data = (await res.json()) as PublicBoardResponse;
-      setBoard(data);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to connect to the server.');
-    } finally {
-      setLoading(false);
-      setRefreshing(false);
-    }
-  }, []);
+    },
+    [boardSlug]
+  );
 
   useEffect(() => {
+    setSearchQuery('');
+    setHighlightedSupporterId(null);
+    setHighlightedSquareCoord(null);
+    setActiveQuarter(null);
     void fetchBoard(false);
   }, [fetchBoard]);
+
+  useEffect(() => {
+    if (board?.config.orgName) {
+      document.title = `${board.config.orgName} Super Bowl Squares`;
+    }
+  }, [board?.config.orgName]);
 
   function handleSelectQuarter(q: QuarterResult) {
     if (!q.winningSquare) return;
@@ -86,6 +110,15 @@ export function PublicBoardPage({ onNavigateAdmin }: PublicBoardPageProps) {
     }
   }
 
+  const contactsDisplay = board
+    ? formatContactList(board.config.contactPrimary, board.config.contactSecondary)
+    : 'the organizers';
+  const contactsAmpersand = board
+    ? [board.config.contactPrimary.trim(), board.config.contactSecondary.trim()]
+        .filter(Boolean)
+        .join(' & ') || 'Organizers'
+    : 'Organizers';
+
   return (
     <div className="min-h-screen flex flex-col bg-chalk text-ink">
       {/* 3-Zone Top Bar */}
@@ -95,7 +128,7 @@ export function PublicBoardPage({ onNavigateAdmin }: PublicBoardPageProps) {
             href="#top"
             className="font-display text-xl sm:text-2xl font-bold tracking-tight text-field-900 dark:text-field-300 whitespace-nowrap shrink-0"
           >
-            Bobcats Squares
+            {board?.config.orgName ? `${board.config.orgName} Squares` : 'Super Bowl Squares'}
           </a>
 
           <nav
@@ -165,20 +198,70 @@ export function PublicBoardPage({ onNavigateAdmin }: PublicBoardPageProps) {
           </div>
         ) : board ? (
           <>
+            {/* Preview-Only Subdomain Switcher (hidden on real team subdomains) */}
+            {board.previewBoards && board.previewBoards.length > 1 && (
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-surface border border-hairline px-4 py-2.5">
+                <div className="text-xs text-ink-muted">
+                  <span className="font-semibold text-ink">Team Subdomain Preview:</span>{' '}
+                  Each team gets its own isolated board on its subdomain while sharing live game scores.
+                </div>
+                <div
+                  role="group"
+                  aria-label="Switch team board preview"
+                  className="inline-flex items-center gap-1 p-0.5 rounded-lg bg-chalk border border-hairline"
+                >
+                  {board.previewBoards.map((org) => {
+                    const isActive = org.id === board.config.orgId;
+                    return (
+                      <button
+                        key={org.id}
+                        type="button"
+                        onClick={() => onSelectPreviewBoard(org.subdomain)}
+                        aria-pressed={isActive}
+                        className={`min-h-[34px] px-3 py-1 rounded-md text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                          isActive
+                            ? 'bg-field-800 dark:bg-field-700 text-white'
+                            : 'text-ink-muted hover:text-ink'
+                        }`}
+                      >
+                        {org.name}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
             {/* Hero Intro + Full-Width 4-Column Fundraiser Strip */}
             <section className="space-y-6">
               <div className="flex flex-col sm:flex-row sm:items-center gap-5">
-                <BobcatsCrest className="w-16 h-16 sm:w-20 sm:h-20 border border-hairline p-1" />
+                <TeamCrest
+                  orgId={board.config.orgId}
+                  orgName={board.config.orgName}
+                  shortMark={board.config.orgShortMark}
+                  className="w-16 h-16 sm:w-20 sm:h-20 border border-hairline p-1"
+                />
                 <div className="max-w-3xl">
                   <p className="text-xs sm:text-sm font-medium text-field-800 dark:text-field-300">
-                    Bobcats Softball Team Fundraiser · {board.config.teamAName} vs. {board.config.teamBName}
+                    {board.config.orgSubtitle} · {board.config.teamAName} vs. {board.config.teamBName}
                   </p>
                   <h1 className="font-display text-4xl sm:text-5xl font-bold tracking-tight text-ink mt-1">
                     Super Bowl Squares Board
                   </h1>
                   <p className="text-sm sm:text-base text-ink-muted mt-2 leading-relaxed">
-                    Support the Bobcats this season and win cash every quarter. Regular squares split{' '}
-                    {board.config.potSplitPercent}/{100 - board.config.potSplitPercent} between the prize pot and the team—or jump into America Mode to lock in your exact last-digit score pairing with 100% supporting the Bobcats.
+                    {board.config.customPickEnabled ? (
+                      <>
+                        Support {board.config.orgName} this season and win cash every quarter. Regular squares split{' '}
+                        {board.config.potSplitPercent}/{100 - board.config.potSplitPercent} between the prize pot and the team—or jump into{' '}
+                        {board.config.customPickLabel} to lock in your exact last-digit score pairing with 100% supporting{' '}
+                        {board.config.orgName}.
+                      </>
+                    ) : (
+                      <>
+                        Support {board.config.orgName} this season and win cash every quarter. Every square splits{' '}
+                        {board.config.potSplitPercent}/{100 - board.config.potSplitPercent} between the prize pot and the team, with 0–9 numbers randomly drawn and locked before kickoff.
+                      </>
+                    )}
                   </p>
                 </div>
               </div>
@@ -206,12 +289,12 @@ export function PublicBoardPage({ onNavigateAdmin }: PublicBoardPageProps) {
                 </div>
 
                 <div className="rounded-xl bg-surface border border-hairline p-4">
-                  <div className="text-xs text-ink-muted">Raised for Bobcats</div>
+                  <div className="text-xs text-ink-muted">Raised for {board.config.orgName}</div>
                   <div className="font-mono text-2xl sm:text-3xl font-bold text-gold-600 dark:text-gold-400 tabular-nums mt-1">
                     {formatDollars(board.stats.organizerNetCents)}
                   </div>
                   <div className="text-xs text-ink-muted mt-1">
-                    Gear, fields &amp; tournament fees
+                    {board.config.fundraiserNote}
                   </div>
                 </div>
 
@@ -221,7 +304,9 @@ export function PublicBoardPage({ onNavigateAdmin }: PublicBoardPageProps) {
                     {formatDollars(board.config.squarePriceCents)}
                   </div>
                   <div className="text-xs text-ink-muted mt-1">
-                    America Mode: {formatDollars(board.config.americaModePriceCents)}
+                    {board.config.customPickEnabled
+                      ? `${board.config.customPickLabel}: ${formatDollars(board.config.americaModePriceCents)}`
+                      : `${board.config.potSplitPercent}/${100 - board.config.potSplitPercent} prize / team split`}
                   </div>
                 </div>
               </div>
@@ -253,23 +338,25 @@ export function PublicBoardPage({ onNavigateAdmin }: PublicBoardPageProps) {
               refreshing={refreshing}
             />
 
-            {/* Pricing / America Mode Explainer + Contact & Venmo QR Ad */}
+            {/* Pricing / Custom Pick Explainer + Contact & Venmo QR */}
             <section
               id="pricing"
               aria-labelledby="pricing-heading"
               className="scroll-mt-20 grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch"
             >
-              {/* Left: Pricing & America Mode Rules */}
+              {/* Left: Pricing & Rules */}
               <div className="lg:col-span-7 rounded-xl bg-surface border border-hairline p-6 sm:p-7 flex flex-col justify-between">
                 <div>
                   <h2
                     id="pricing-heading"
                     className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-ink"
                   >
-                    Square Pricing &amp; America Mode
+                    {board.config.customPickEnabled
+                      ? `Square Pricing & ${board.config.customPickLabel}`
+                      : 'Square Pricing & Rules'}
                   </h2>
                   <p className="text-sm text-ink-muted mt-1.5">
-                    Every square stays live for all four quarters once the remaining 0–9 numbers are drawn and locked before kickoff.
+                    Every square stays live for all four quarters once the 0–9 numbers are drawn and locked before kickoff.
                   </p>
 
                   <div className="mt-6 divide-y divide-hairline">
@@ -283,7 +370,7 @@ export function PublicBoardPage({ onNavigateAdmin }: PublicBoardPageProps) {
                           <strong className="text-ink font-semibold">
                             {board.config.potSplitPercent}% goes straight into the prize pot
                           </strong>{' '}
-                          and {100 - board.config.potSplitPercent}% supports the Bobcats softball team.
+                          and {100 - board.config.potSplitPercent}% supports {board.config.orgName}.
                         </p>
                       </div>
                       <div className="font-mono text-2xl font-bold text-field-800 dark:text-field-300 tabular-nums shrink-0">
@@ -292,24 +379,28 @@ export function PublicBoardPage({ onNavigateAdmin }: PublicBoardPageProps) {
                       </div>
                     </div>
 
-                    <div className="pt-5 pb-5 flex flex-col sm:flex-row sm:items-baseline justify-between gap-2">
-                      <div>
-                        <h3 className="text-base font-semibold text-ink">
-                          America Mode — Pick Your Exact Score Digits
-                        </h3>
-                        <p className="text-sm text-ink-muted mt-1 leading-relaxed max-w-xl">
-                          Want {board.config.teamAName} ending in <span className="font-mono text-ink">_4</span> and {board.config.teamBName} ending in <span className="font-mono text-ink">_7</span>? Pay the America Mode price to claim any open last-digit score combination—your numbers immediately lock and reveal on the live board.{' '}
-                          <strong className="text-ink font-semibold">
-                            100% of America Mode proceeds go directly to the Bobcats fundraiser
-                          </strong>{' '}
-                          while your square competes for every quarter payout.
-                        </p>
+                    {board.config.customPickEnabled && (
+                      <div className="pt-5 pb-5 flex flex-col sm:flex-row sm:items-baseline justify-between gap-2">
+                        <div>
+                          <h3 className="text-base font-semibold text-ink">
+                            {board.config.customPickLabel} — Pick Your Exact Score Digits
+                          </h3>
+                          <p className="text-sm text-ink-muted mt-1 leading-relaxed max-w-xl">
+                            Want {board.config.teamAName} ending in <span className="font-mono text-ink">_4</span> and{' '}
+                            {board.config.teamBName} ending in <span className="font-mono text-ink">_7</span>? Pay the{' '}
+                            {board.config.customPickLabel} price to claim any open last-digit score combination—your numbers immediately lock and reveal on the live board.{' '}
+                            <strong className="text-ink font-semibold">
+                              100% of {board.config.customPickLabel} proceeds go directly to {board.config.orgName}
+                            </strong>{' '}
+                            while your square competes for every quarter payout.
+                          </p>
+                        </div>
+                        <div className="font-mono text-2xl font-bold text-gold-600 dark:text-gold-400 tabular-nums shrink-0">
+                          {formatDollars(board.config.americaModePriceCents)}
+                          <span className="text-xs font-sans font-normal text-ink-muted"> / sq</span>
+                        </div>
                       </div>
-                      <div className="font-mono text-2xl font-bold text-gold-600 dark:text-gold-400 tabular-nums shrink-0">
-                        {formatDollars(board.config.americaModePriceCents)}
-                        <span className="text-xs font-sans font-normal text-ink-muted"> / sq</span>
-                      </div>
-                    </div>
+                    )}
                   </div>
                 </div>
 
@@ -321,7 +412,7 @@ export function PublicBoardPage({ onNavigateAdmin }: PublicBoardPageProps) {
                 </div>
               </div>
 
-              {/* Right: Contact Doug Smith or Josh Lindsay + Venmo QR Code */}
+              {/* Right: Contact Organizers + Venmo QR Code */}
               <div
                 id="claim-squares"
                 className="lg:col-span-5 scroll-mt-20 rounded-xl bg-field-800 dark:bg-field-900 text-white border border-field-700/30 p-6 sm:p-7 flex flex-col justify-between"
@@ -334,8 +425,11 @@ export function PublicBoardPage({ onNavigateAdmin }: PublicBoardPageProps) {
                     Buy Squares Today
                   </h2>
                   <p className="text-sm text-white/85 mt-2 leading-relaxed">
-                    Reach out to <strong className="text-white">{board.config.contactPrimary}</strong> or{' '}
-                    <strong className="text-white">{board.config.contactSecondary}</strong> to claim squares in person with cash, or scan the Venmo code below and include your name (and desired score digits for America Mode) in the payment note.
+                    Reach out to <strong className="text-white">{contactsDisplay}</strong> to claim squares in person with cash, or scan the Venmo code below and include your name
+                    {board.config.customPickEnabled
+                      ? ` (and desired score digits for ${board.config.customPickLabel})`
+                      : ''}{' '}
+                    in the payment note.
                   </p>
 
                   <div className="mt-5 flex flex-col sm:flex-row items-center gap-5 bg-field-900/70 dark:bg-field-950/75 rounded-xl p-4 border border-white/10">
@@ -388,7 +482,7 @@ export function PublicBoardPage({ onNavigateAdmin }: PublicBoardPageProps) {
                 </div>
 
                 <p className="mt-4 text-xs text-white/70">
-                  Contacts: {board.config.contactPrimary} &amp; {board.config.contactSecondary} · No online checkout fees.
+                  Contacts: {contactsAmpersand} · No online checkout fees.
                 </p>
               </div>
             </section>
@@ -400,7 +494,7 @@ export function PublicBoardPage({ onNavigateAdmin }: PublicBoardPageProps) {
                   id="supporters-heading"
                   className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-ink"
                 >
-                  Top Bobcats Supporters
+                  Top {board.config.orgName} Supporters
                 </h2>
                 <p className="text-xs sm:text-sm text-ink-muted">
                   Click any supporter to highlight their squares on the board
@@ -410,8 +504,7 @@ export function PublicBoardPage({ onNavigateAdmin }: PublicBoardPageProps) {
               {board.topSupporters.length === 0 ? (
                 <div className="rounded-xl bg-surface border border-hairline p-8 text-center">
                   <p className="text-sm text-ink-muted">
-                    No squares have been claimed yet. Contact {board.config.contactPrimary} or{' '}
-                    {board.config.contactSecondary} to claim the first square!
+                    No squares have been claimed yet. Contact {contactsDisplay} to claim the first square!
                   </p>
                 </div>
               ) : (
@@ -446,7 +539,7 @@ export function PublicBoardPage({ onNavigateAdmin }: PublicBoardPageProps) {
                                 <div className="font-semibold text-ink">{sup.name}</div>
                                 {sup.americaModeSquares > 0 && (
                                   <div className="text-xs text-gold-600 dark:text-gold-400 mt-0.5">
-                                    Includes {sup.americaModeSquares} America Mode{' '}
+                                    Includes {sup.americaModeSquares} {board.config.customPickLabel}{' '}
                                     {sup.americaModeSquares === 1 ? 'pick' : 'picks'}
                                   </div>
                                 )}
@@ -483,8 +576,7 @@ export function PublicBoardPage({ onNavigateAdmin }: PublicBoardPageProps) {
       <footer className="border-t border-hairline bg-surface mt-12">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 py-6 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-ink-muted">
           <div>
-            Bobcats Softball Fundraiser · Questions? Ask {board?.config.contactPrimary ?? 'Doug Smith'} or{' '}
-            {board?.config.contactSecondary ?? 'Josh Lindsay'}.
+            {board?.config.orgSubtitle ?? 'Super Bowl Squares Fundraiser'} · Questions? Ask {contactsDisplay}.
           </div>
           <button
             type="button"
