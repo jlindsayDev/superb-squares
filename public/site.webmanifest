@@ -1,0 +1,27 @@
+{
+  "name": "Palm Springs Hotshots — Super Bowl Squares",
+  "short_name": "Hotshots Squares",
+  "description": "Free-entry Super Bowl Squares community board with fixed team prizes and optional Palm Springs Hotshots fundraiser.",
+  "start_url": "/",
+  "display": "standalone",
+  "theme_color": "#352068",
+  "background_color": "#FFF2E1",
+  "icons": [
+    {
+      "src": "/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/apple-touch-icon.png",
+      "sizes": "180x180",
+      "type": "image/png"
+    },
+    {
+      "src": "/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ]
+}

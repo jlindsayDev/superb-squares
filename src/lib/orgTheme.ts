@@ -29,18 +29,9 @@ export function applyOrgTheme(orgId: string | null | undefined): void {
     delete document.documentElement.dataset.org;
   }
 
-  // Sync favicon to official Hotshots Orbit H when viewing HotShots board
-  let iconLink = document.querySelector<HTMLLinkElement>('link[rel="icon"]');
-  if (hotshots) {
-    if (!iconLink) {
-      iconLink = document.createElement('link');
-      iconLink.rel = 'icon';
-      iconLink.type = 'image/svg+xml';
-      document.head.appendChild(iconLink);
-    }
-    iconLink.type = 'image/svg+xml';
-    iconLink.href = HOTSHOTS_BRAND_ASSETS.orbitSunsetPurple;
-  } else if (iconLink && iconLink.href.includes('Orbit-H-C2')) {
-    iconLink.remove();
+  // Keep favicon pointed at the official Hotshots Orbit H badge
+  const iconLink = document.querySelector<HTMLLinkElement>('link[rel="icon"][type="image/svg+xml"]');
+  if (iconLink && iconLink.getAttribute('href') !== '/favicon.svg') {
+    iconLink.href = '/favicon.svg';
   }
 }

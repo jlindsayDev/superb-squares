@@ -39,6 +39,7 @@ import {
   isPreviewOrLocalHost,
   normalizeOrgSlug,
 } from './src/shared/orgs.ts';
+import { injectShareMetaTags } from './src/shared/seoMeta.ts';
 
 // Minimal Cloudflare Workers D1 / Assets ambient types (avoids conflicts with @types/node)
 interface D1Result<T = Record<string, unknown>> {
@@ -2407,6 +2408,26 @@ export default {
     if (url.pathname.startsWith('/api/')) {
       return handleApiRequest(request, env);
     }
-    return env.ASSETS.fetch(request);
+
+    const assetResponse = await env.ASSETS.fetch(request);
+    const contentType = assetResponse.headers.get('content-type') || '';
+    if (request.method === 'GET' && contentType.toLowerCase().includes('text/html')) {
+      const rawHtml = await assetResponse.text();
+      const rewrittenHtml = injectShareMetaTags(rawHtml, {
+        origin: url.origin,
+        pathname: url.pathname,
+        hostname: url.hostname,
+        boardParam: url.searchParams.get('board'),
+      });
+      const headers = new Headers(assetResponse.headers);
+      headers.delete('content-length');
+      return new Response(rewrittenHtml, {
+        status: assetResponse.status,
+        statusText: assetResponse.statusText,
+        headers,
+      });
+    }
+
+    return assetResponse;
   },
 };

@@ -1,4 +1,5 @@
 import express from 'express';
+import fs from 'fs';
 import http from 'http';
 import crypto from 'crypto';
 import path from 'path';
@@ -39,6 +40,7 @@ import {
   isPreviewOrLocalHost,
   normalizeOrgSlug,
 } from './src/shared/orgs.ts';
+import { injectShareMetaTags } from './src/shared/seoMeta.ts';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -1570,6 +1572,42 @@ async function startServer(): Promise<void> {
       process.exit(1);
     });
 
+    const getRequestOrigin = (req: express.Request): { origin: string; hostname: string } => {
+      const forwardedProto = (req.headers['x-forwarded-proto'] as string | undefined)
+        ?.split(',')[0]
+        ?.trim();
+      const proto = forwardedProto || req.protocol || 'http';
+      const rawHost =
+        ((req.headers['x-forwarded-host'] as string | undefined)?.split(',')[0]?.trim() ||
+          req.get('host') ||
+          `localhost:${PORT}`);
+      const hostname = rawHost.split(':')[0].toLowerCase();
+      return { origin: `${proto}://${rawHost}`, hostname };
+    };
+
+    app.get(['/', '/admin'], (req, res, next) => {
+      if (!req.accepts('html')) {
+        next();
+        return;
+      }
+      viteReady
+        .then(async (vite) => {
+          const templatePath = path.resolve(__dirname, 'index.html');
+          const rawTemplate = fs.readFileSync(templatePath, 'utf-8');
+          const { origin, hostname } = getRequestOrigin(req);
+          const boardParam = typeof req.query.board === 'string' ? req.query.board : null;
+          const transformed = await vite.transformIndexHtml(req.originalUrl, rawTemplate);
+          const withMeta = injectShareMetaTags(transformed, {
+            origin,
+            pathname: req.path,
+            hostname,
+            boardParam,
+          });
+          res.status(200).setHeader('Content-Type', 'text/html; charset=utf-8').send(withMeta);
+        })
+        .catch(next);
+    });
+
     app.use((req, res, next) => {
       viteReady
         .then((vite) => {
@@ -1579,9 +1617,26 @@ async function startServer(): Promise<void> {
     });
   } else {
     const distDir = path.resolve(__dirname, 'dist');
-    app.use(express.static(distDir));
-    app.get('*', (_req, res) => {
-      res.sendFile(path.join(distDir, 'index.html'));
+    const distIndexHtml = fs.readFileSync(path.join(distDir, 'index.html'), 'utf-8');
+    app.use(express.static(distDir, { index: false }));
+    app.get('*', (req, res) => {
+      const forwardedProto = (req.headers['x-forwarded-proto'] as string | undefined)
+        ?.split(',')[0]
+        ?.trim();
+      const proto = forwardedProto || req.protocol || 'https';
+      const rawHost =
+        ((req.headers['x-forwarded-host'] as string | undefined)?.split(',')[0]?.trim() ||
+          req.get('host') ||
+          `localhost:${PORT}`);
+      const hostname = rawHost.split(':')[0].toLowerCase();
+      const boardParam = typeof req.query.board === 'string' ? req.query.board : null;
+      const html = injectShareMetaTags(distIndexHtml, {
+        origin: `${proto}://${rawHost}`,
+        pathname: req.path,
+        hostname,
+        boardParam,
+      });
+      res.status(200).setHeader('Content-Type', 'text/html; charset=utf-8').send(html);
     });
   }
 
