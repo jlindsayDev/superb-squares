@@ -182,6 +182,19 @@ migrateLegacySingleOrgIfNeeded();
 const schemaSql = fs.readFileSync(path.join(__dirname, 'schema.sql'), 'utf-8');
 db.exec(schemaSql);
 
+// One-time auto-upgrade for California free-entry opportunity board + fixed sponsor/team prize pool
+if (tableExists('organizations') && !columnExists('organizations', 'fixed_prize_pool_cents')) {
+  db.exec(`
+    ALTER TABLE organizations ADD COLUMN fixed_prize_pool_cents INTEGER NOT NULL DEFAULT 20000;
+    UPDATE organizations
+    SET
+      pot_split_percent = 0,
+      custom_pick_enabled = 0,
+      fixed_prize_pool_cents = 20000,
+      updated_at = datetime('now');
+  `);
+}
+
 function ensureSquaresForOrg(orgId: string): void {
   const countRow = db
     .prepare('SELECT COUNT(*) as cnt FROM squares WHERE org_id = ?')
@@ -214,10 +227,10 @@ function ensureBaseRows(): void {
     INSERT OR IGNORE INTO organizations (
       id, subdomain, name, subtitle, short_mark, fundraiser_note,
       square_price_cents, custom_pick_enabled, custom_pick_label, america_mode_price_cents,
-      pot_split_percent, numbers_locked, col_numbers_json, row_numbers_json,
+      pot_split_percent, fixed_prize_pool_cents, numbers_locked, col_numbers_json, row_numbers_json,
       venmo_handle, venmo_url, contact_primary, contact_secondary,
       q1_pct, q2_pct, q3_pct, q4_pct
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, NULL, NULL, ?, ?, ?, ?, ?, ?, ?, ?)
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, NULL, NULL, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
 
   for (const seed of DEFAULT_ORG_SEEDS) {
@@ -233,6 +246,7 @@ function ensureBaseRows(): void {
       seed.customPickLabel,
       seed.americaModePriceCents,
       seed.potSplitPercent,
+      seed.fixedPrizePoolCents,
       seed.venmoHandle,
       seed.venmoUrl,
       seed.contactPrimary,
@@ -442,6 +456,7 @@ interface RawOrgRow {
   custom_pick_label: string;
   america_mode_price_cents: number;
   pot_split_percent: number;
+  fixed_prize_pool_cents: number;
   numbers_locked: number;
   col_numbers_json: string | null;
   row_numbers_json: string | null;
@@ -512,6 +527,7 @@ export function getBoardConfig(orgId: string = DEFAULT_ORG_SLUG): BoardConfig {
     squarePriceCents: row.square_price_cents,
     americaModePriceCents: row.america_mode_price_cents,
     potSplitPercent: row.pot_split_percent,
+    fixedPrizePoolCents: row.fixed_prize_pool_cents ?? 0,
     numbersLocked: row.numbers_locked === 1,
     colNumbers: parseAxisNumbersJson(row.col_numbers_json),
     rowNumbers: parseAxisNumbersJson(row.row_numbers_json),
@@ -587,6 +603,9 @@ export function getPublicBoard(
     }
   }
 
+  const effectivePrizePotCents =
+    config.fixedPrizePoolCents > 0 ? config.fixedPrizePoolCents : totalsRow.total_pot;
+
   const stats: BoardStats = {
     totalSquares: 100,
     squaresSold,
@@ -594,7 +613,7 @@ export function getPublicBoard(
     standardSquaresSold,
     americaModeSquaresSold,
     totalCollectedCents: totalsRow.total_collected,
-    prizePotCents: totalsRow.total_pot,
+    prizePotCents: effectivePrizePotCents,
     organizerNetCents: totalsRow.total_organizer,
   };
 

@@ -498,27 +498,8 @@ export function SquaresGrid({
 
               {selectedSquare.supporterId === null && (
                 <p className="text-xs text-ink-muted leading-relaxed">
-                  {config.customPickEnabled ? (
-                    <>
-                      Standard random squares are{' '}
-                      <strong className="text-ink font-mono">
-                        {formatDollars(config.squarePriceCents)}
-                      </strong>
-                      , or pick exact score digits with {config.customPickLabel} for{' '}
-                      <strong className="text-ink font-mono">
-                        {formatDollars(config.americaModePriceCents)}
-                      </strong>
-                      .
-                    </>
-                  ) : (
-                    <>
-                      Squares are assigned randomly for{' '}
-                      <strong className="text-ink font-mono">
-                        {formatDollars(config.squarePriceCents)}
-                      </strong>
-                      .
-                    </>
-                  )}
+                  No purchase or donation necessary to enter or win. Contact{' '}
+                  <strong className="text-ink">{contactsDisplay}</strong> to claim a free random square on the board.
                 </p>
               )}
             </div>
@@ -530,7 +511,7 @@ export function SquaresGrid({
                   onClick={() => setSelectedSquare(null)}
                   className="flex-1 min-h-[44px] px-4 py-2 rounded-lg bg-field-800 dark:bg-field-700 text-white text-sm font-semibold text-center hover:bg-field-700 dark:hover:bg-field-600 transition-colors flex items-center justify-center"
                 >
-                  Contact {contactsDisplay} to Claim
+                  How to Enter Free
                 </a>
               ) : (
                 <button

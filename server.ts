@@ -854,13 +854,13 @@ async function startServer(): Promise<void> {
         typeof body.supporterContact === 'string' ? body.supporterContact.trim() : '';
       const paymentMethod =
         typeof body.paymentMethod === 'string' &&
-        ['Venmo', 'Cash', 'Other'].includes(body.paymentMethod)
+        ['Free Entry', 'Venmo', 'Cash', 'Check', 'Other'].includes(body.paymentMethod)
           ? body.paymentMethod
-          : 'Venmo';
+          : 'Free Entry';
       const notes = typeof body.notes === 'string' ? body.notes.trim().slice(0, 240) : '';
 
       if (!supporterIdInput && !supporterName) {
-        res.status(400).json({ error: 'Provide a supporter name or select a returning supporter.' });
+        res.status(400).json({ error: 'Provide an entrant name or select a returning supporter.' });
         return;
       }
 
@@ -872,10 +872,10 @@ async function startServer(): Promise<void> {
         return;
       }
 
-      const amountDollars = Number(body.amountPaidDollars);
+      const amountDollars = Number(body.amountPaidDollars ?? 0);
       const amountPaidCents = Math.round(amountDollars * 100);
-      if (!Number.isFinite(amountPaidCents) || amountPaidCents <= 0) {
-        res.status(400).json({ error: 'Donation / payment amount must be greater than $0.' });
+      if (!Number.isFinite(amountPaidCents) || amountPaidCents < 0) {
+        res.status(400).json({ error: 'Optional donation amount must be $0 or more.' });
         return;
       }
 
@@ -1274,6 +1274,10 @@ async function startServer(): Promise<void> {
       const squarePriceCents = Math.round(Number(b.squarePriceDollars) * 100);
       const americaModePriceCents = Math.round(Number(b.americaModePriceDollars) * 100);
       const potSplitPercent = Math.round(Number(b.potSplitPercent));
+      const fixedPrizePoolCents =
+        b.fixedPrizePoolDollars !== undefined
+          ? Math.round(Number(b.fixedPrizePoolDollars) * 100)
+          : existing.fixedPrizePoolCents;
       const venmoHandle = typeof b.venmoHandle === 'string' ? b.venmoHandle.trim().slice(0, 50) : '';
       const venmoUrl = typeof b.venmoUrl === 'string' ? b.venmoUrl.trim().slice(0, 200) : '';
       const contactPrimary =
@@ -1289,8 +1293,12 @@ async function startServer(): Promise<void> {
         res.status(400).json({ error: 'Both matchup team names are required.' });
         return;
       }
-      if (!Number.isFinite(squarePriceCents) || squarePriceCents < 100) {
-        res.status(400).json({ error: 'Square price must be at least $1.' });
+      if (!Number.isFinite(squarePriceCents) || squarePriceCents < 0) {
+        res.status(400).json({ error: 'Suggested donation must be $0 or more.' });
+        return;
+      }
+      if (!Number.isFinite(fixedPrizePoolCents) || fixedPrizePoolCents < 0) {
+        res.status(400).json({ error: 'Fixed prize pool must be $0 or more.' });
         return;
       }
       if (
@@ -1298,7 +1306,7 @@ async function startServer(): Promise<void> {
         (!Number.isFinite(americaModePriceCents) || americaModePriceCents < squarePriceCents)
       ) {
         res.status(400).json({
-          error: `${customPickLabel} price must be at least the regular square price.`,
+          error: `${customPickLabel} amount must be at least the suggested donation.`,
         });
         return;
       }
@@ -1342,6 +1350,7 @@ async function startServer(): Promise<void> {
             square_price_cents = ?,
             america_mode_price_cents = ?,
             pot_split_percent = ?,
+            fixed_prize_pool_cents = ?,
             venmo_handle = ?,
             venmo_url = ?,
             contact_primary = ?,
@@ -1362,6 +1371,7 @@ async function startServer(): Promise<void> {
           squarePriceCents,
           safeCustomPickPriceCents,
           potSplitPercent,
+          fixedPrizePoolCents,
           venmoHandle,
           venmoUrl,
           contactPrimary || existing.contactPrimary,

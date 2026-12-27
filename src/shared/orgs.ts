@@ -14,6 +14,7 @@ export interface DefaultOrgSeed {
   squarePriceCents: number;
   americaModePriceCents: number;
   potSplitPercent: number;
+  fixedPrizePoolCents: number;
   venmoHandle: string;
   venmoUrl: string;
   contactPrimary: string;
@@ -32,11 +33,12 @@ export const DEFAULT_ORG_SEEDS: readonly DefaultOrgSeed[] = [
     subtitle: 'Bobcats Softball Team Fundraiser',
     shortMark: 'BC',
     fundraiserNote: 'Gear, fields & tournament fees',
-    customPickEnabled: true,
+    customPickEnabled: false,
     customPickLabel: 'America Mode',
     squarePriceCents: 2000,
     americaModePriceCents: 10000,
-    potSplitPercent: 50,
+    potSplitPercent: 0,
+    fixedPrizePoolCents: 20000,
     venmoHandle: '@BobcatsSoftball',
     venmoUrl: 'https://venmo.com/u/BobcatsSoftball',
     contactPrimary: 'Doug Smith',
@@ -57,7 +59,8 @@ export const DEFAULT_ORG_SEEDS: readonly DefaultOrgSeed[] = [
     customPickLabel: DEFAULT_CUSTOM_PICK_LABEL,
     squarePriceCents: 2000,
     americaModePriceCents: 10000,
-    potSplitPercent: 50,
+    potSplitPercent: 0,
+    fixedPrizePoolCents: 20000,
     venmoHandle: '@HotShotsSoftball',
     venmoUrl: 'https://venmo.com/u/HotShotsSoftball',
     contactPrimary: 'Mikey',

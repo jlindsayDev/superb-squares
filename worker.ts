@@ -486,6 +486,20 @@ async function ensureDatabaseReady(db: D1Database): Promise<void> {
     ]);
   }
 
+  if (!(await d1ColumnExists(db, 'organizations', 'fixed_prize_pool_cents'))) {
+    await db.batch([
+      db.prepare('ALTER TABLE organizations ADD COLUMN fixed_prize_pool_cents INTEGER NOT NULL DEFAULT 20000'),
+      db.prepare(`
+        UPDATE organizations
+        SET
+          pot_split_percent = 0,
+          custom_pick_enabled = 0,
+          fixed_prize_pool_cents = 20000,
+          updated_at = datetime('now')
+      `),
+    ]);
+  }
+
   // Ensure indexes, game_state, default orgs, quarter_scores, and 100 squares per org
   const seedStatements: D1PreparedStatement[] = [
     db.prepare('CREATE INDEX IF NOT EXISTS idx_organizations_subdomain ON organizations(subdomain)'),
@@ -512,10 +526,10 @@ async function ensureDatabaseReady(db: D1Database): Promise<void> {
           INSERT OR IGNORE INTO organizations (
             id, subdomain, name, subtitle, short_mark, fundraiser_note,
             square_price_cents, custom_pick_enabled, custom_pick_label, america_mode_price_cents,
-            pot_split_percent, numbers_locked, col_numbers_json, row_numbers_json,
+            pot_split_percent, fixed_prize_pool_cents, numbers_locked, col_numbers_json, row_numbers_json,
             venmo_handle, venmo_url, contact_primary, contact_secondary,
             q1_pct, q2_pct, q3_pct, q4_pct
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, NULL, NULL, ?, ?, ?, ?, ?, ?, ?, ?)
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, NULL, NULL, ?, ?, ?, ?, ?, ?, ?, ?)
         `)
         .bind(
           seed.id,
@@ -529,6 +543,7 @@ async function ensureDatabaseReady(db: D1Database): Promise<void> {
           seed.customPickLabel,
           seed.americaModePriceCents,
           seed.potSplitPercent,
+          seed.fixedPrizePoolCents,
           seed.venmoHandle,
           seed.venmoUrl,
           seed.contactPrimary,
@@ -646,6 +661,7 @@ interface RawOrgRow {
   custom_pick_label: string;
   america_mode_price_cents: number;
   pot_split_percent: number;
+  fixed_prize_pool_cents: number;
   numbers_locked: number;
   col_numbers_json: string | null;
   row_numbers_json: string | null;
@@ -685,6 +701,7 @@ async function getBoardConfig(db: D1Database, orgId: string): Promise<BoardConfi
     squarePriceCents: row.square_price_cents,
     americaModePriceCents: row.america_mode_price_cents,
     potSplitPercent: row.pot_split_percent,
+    fixedPrizePoolCents: row.fixed_prize_pool_cents ?? 0,
     numbersLocked: row.numbers_locked === 1,
     colNumbers: parseAxisNumbersJson(row.col_numbers_json),
     rowNumbers: parseAxisNumbersJson(row.row_numbers_json),
@@ -790,6 +807,9 @@ async function getPublicBoard(
     }
   }
 
+  const effectivePrizePotCents =
+    config.fixedPrizePoolCents > 0 ? config.fixedPrizePoolCents : totals.total_pot;
+
   const stats: BoardStats = {
     totalSquares: 100,
     squaresSold,
@@ -797,7 +817,7 @@ async function getPublicBoard(
     standardSquaresSold,
     americaModeSquaresSold,
     totalCollectedCents: totals.total_collected,
-    prizePotCents: totals.total_pot,
+    prizePotCents: effectivePrizePotCents,
     organizerNetCents: totals.total_organizer,
   };
 
@@ -1653,13 +1673,13 @@ async function handleApiRequest(request: Request, env: Env): Promise<Response> {
         typeof body.supporterContact === 'string' ? body.supporterContact.trim() : '';
       const paymentMethod =
         typeof body.paymentMethod === 'string' &&
-        ['Venmo', 'Cash', 'Other'].includes(body.paymentMethod)
+        ['Free Entry', 'Venmo', 'Cash', 'Check', 'Other'].includes(body.paymentMethod)
           ? body.paymentMethod
-          : 'Venmo';
+          : 'Free Entry';
       const notes = typeof body.notes === 'string' ? body.notes.trim().slice(0, 240) : '';
 
       if (!supporterIdInput && !supporterName) {
-        return json({ error: 'Provide a supporter name or select a returning supporter.' }, 400);
+        return json({ error: 'Provide an entrant name or select a returning supporter.' }, 400);
       }
 
       const config = await getBoardConfig(db, orgId);
@@ -1672,10 +1692,10 @@ async function handleApiRequest(request: Request, env: Env): Promise<Response> {
         );
       }
 
-      const amountDollars = Number(body.amountPaidDollars);
+      const amountDollars = Number(body.amountPaidDollars ?? 0);
       const amountPaidCents = Math.round(amountDollars * 100);
-      if (!Number.isFinite(amountPaidCents) || amountPaidCents <= 0) {
-        return json({ error: 'Donation / payment amount must be greater than $0.' }, 400);
+      if (!Number.isFinite(amountPaidCents) || amountPaidCents < 0) {
+        return json({ error: 'Optional donation amount must be $0 or more.' }, 400);
       }
 
       let requestedSquareCount = Number(body.squareCount);
@@ -2147,6 +2167,10 @@ async function handleApiRequest(request: Request, env: Env): Promise<Response> {
       const squarePriceCents = Math.round(Number(b.squarePriceDollars) * 100);
       const americaModePriceCents = Math.round(Number(b.americaModePriceDollars) * 100);
       const potSplitPercent = Math.round(Number(b.potSplitPercent));
+      const fixedPrizePoolCents =
+        b.fixedPrizePoolDollars !== undefined
+          ? Math.round(Number(b.fixedPrizePoolDollars) * 100)
+          : existing.fixedPrizePoolCents;
       const venmoHandle = typeof b.venmoHandle === 'string' ? b.venmoHandle.trim().slice(0, 50) : '';
       const venmoUrl = typeof b.venmoUrl === 'string' ? b.venmoUrl.trim().slice(0, 200) : '';
       const contactPrimary =
@@ -2161,15 +2185,18 @@ async function handleApiRequest(request: Request, env: Env): Promise<Response> {
       if (!teamAName || !teamBName) {
         return json({ error: 'Both matchup team names are required.' }, 400);
       }
-      if (!Number.isFinite(squarePriceCents) || squarePriceCents < 100) {
-        return json({ error: 'Square price must be at least $1.' }, 400);
+      if (!Number.isFinite(squarePriceCents) || squarePriceCents < 0) {
+        return json({ error: 'Suggested donation must be $0 or more.' }, 400);
+      }
+      if (!Number.isFinite(fixedPrizePoolCents) || fixedPrizePoolCents < 0) {
+        return json({ error: 'Fixed prize pool must be $0 or more.' }, 400);
       }
       if (
         customPickEnabled &&
         (!Number.isFinite(americaModePriceCents) || americaModePriceCents < squarePriceCents)
       ) {
         return json(
-          { error: `${customPickLabel} price must be at least the regular square price.` },
+          { error: `${customPickLabel} amount must be at least the suggested donation.` },
           400
         );
       }
@@ -2212,6 +2239,7 @@ async function handleApiRequest(request: Request, env: Env): Promise<Response> {
               square_price_cents = ?,
               america_mode_price_cents = ?,
               pot_split_percent = ?,
+              fixed_prize_pool_cents = ?,
               venmo_handle = ?,
               venmo_url = ?,
               contact_primary = ?,
@@ -2233,6 +2261,7 @@ async function handleApiRequest(request: Request, env: Env): Promise<Response> {
             squarePriceCents,
             safeCustomPickPriceCents,
             potSplitPercent,
+            fixedPrizePoolCents,
             venmoHandle,
             venmoUrl,
             contactPrimary || existing.contactPrimary,

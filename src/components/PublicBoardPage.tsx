@@ -190,7 +190,7 @@ export function PublicBoardPage({
               href="#claim-squares"
               className="hover:text-field-800 dark:hover:text-field-300 transition-colors whitespace-nowrap shrink-0"
             >
-              Buy Squares
+              Enter Free
             </a>
             <a
               href="#supporters"
@@ -206,7 +206,7 @@ export function PublicBoardPage({
               href="#claim-squares"
               className="inline-flex items-center justify-center min-h-[38px] px-3 sm:px-4 py-1.5 rounded-lg bg-field-800 dark:bg-field-700 text-white text-xs sm:text-sm font-semibold hover:bg-field-700 dark:hover:bg-field-600 transition-colors whitespace-nowrap shrink-0"
             >
-              Buy Squares
+              Enter / Support
             </a>
           </div>
         </div>
@@ -294,11 +294,7 @@ export function PublicBoardPage({
                         Super Bowl Squares
                       </h1>
                       <p className="text-xs text-[#FFF2E1]/90 mt-1 truncate">
-                        {board.config.teamAName} vs. {board.config.teamBName} ·{' '}
-                        {board.config.potSplitPercent}/{100 - board.config.potSplitPercent} split
-                        {board.config.customPickEnabled
-                          ? ` · ${board.config.customPickLabel} ${formatDollars(board.config.americaModePriceCents)}`
-                          : ''}
+                        {board.config.teamAName} vs. {board.config.teamBName} · Free entry · Fixed prizes · Optional team fundraiser
                       </p>
                     </div>
                   </div>
@@ -316,11 +312,7 @@ export function PublicBoardPage({
                       {board.config.orgName} Super Bowl Squares
                     </h1>
                     <p className="text-xs text-ink-muted mt-1 truncate">
-                      {board.config.teamAName} vs. {board.config.teamBName} ·{' '}
-                      {board.config.potSplitPercent}/{100 - board.config.potSplitPercent} split
-                      {board.config.customPickEnabled
-                        ? ` · ${board.config.customPickLabel} ${formatDollars(board.config.americaModePriceCents)}`
-                        : ''}
+                      {board.config.teamAName} vs. {board.config.teamBName} · Free entry · Fixed prizes · Optional team fundraiser
                     </p>
                   </div>
                 </div>
@@ -328,7 +320,7 @@ export function PublicBoardPage({
 
               <div className="grid grid-cols-4 gap-px bg-hairline rounded-xl overflow-hidden border border-hairline">
                 <div className="bg-surface px-2.5 py-2 sm:px-4 sm:py-2.5">
-                  <div className="text-[11px] text-ink-muted truncate">Sold</div>
+                  <div className="text-[11px] text-ink-muted truncate">Claimed</div>
                   <div className="font-mono text-base sm:text-xl font-bold text-ink tabular-nums leading-tight mt-0.5">
                     {board.stats.squaresSold}
                     <span className="text-xs font-normal text-ink-muted">/100</span>
@@ -336,23 +328,23 @@ export function PublicBoardPage({
                 </div>
 
                 <div className="bg-surface px-2.5 py-2 sm:px-4 sm:py-2.5">
-                  <div className="text-[11px] text-ink-muted truncate">Prize Pot</div>
+                  <div className="text-[11px] text-ink-muted truncate">Fixed Prizes</div>
                   <div className="font-mono text-base sm:text-xl font-bold text-field-800 dark:text-field-300 tabular-nums leading-tight mt-0.5">
                     {formatDollars(board.stats.prizePotCents)}
                   </div>
                 </div>
 
                 <div className="bg-surface px-2.5 py-2 sm:px-4 sm:py-2.5">
-                  <div className="text-[11px] text-ink-muted truncate">{board.config.orgName}</div>
+                  <div className="text-[11px] text-ink-muted truncate">{board.config.orgName} Raised</div>
                   <div className="font-mono text-base sm:text-xl font-bold text-gold-600 dark:text-gold-400 tabular-nums leading-tight mt-0.5">
                     {formatDollars(board.stats.organizerNetCents)}
                   </div>
                 </div>
 
                 <div className="bg-surface px-2.5 py-2 sm:px-4 sm:py-2.5">
-                  <div className="text-[11px] text-ink-muted truncate">Square</div>
+                  <div className="text-[11px] text-ink-muted truncate">Entry</div>
                   <div className="font-mono text-base sm:text-xl font-bold text-ink tabular-nums leading-tight mt-0.5">
-                    {formatDollars(board.config.squarePriceCents)}
+                    Free
                   </div>
                 </div>
               </div>
@@ -384,13 +376,13 @@ export function PublicBoardPage({
               refreshing={refreshing}
             />
 
-            {/* Compact Buy Squares (Venmo QR + Pricing Rules) */}
+            {/* Free Entry Rules & Separate Optional Team Donation */}
             <section
               id="claim-squares"
-              aria-labelledby="buy-heading"
+              aria-labelledby="enter-heading"
               className="scroll-mt-16 grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch"
             >
-              {/* Venmo QR & Organizer Contacts */}
+              {/* Left: Optional Team Fundraiser (100% supports the team; completely separate from free entry) */}
               <div className="lg:col-span-5 relative rounded-xl overflow-hidden bg-field-800 dark:bg-field-900 text-white border border-field-700/30 p-4 sm:p-5 flex flex-col justify-between gap-4">
                 {isHotshots && (
                   <>
@@ -409,17 +401,16 @@ export function PublicBoardPage({
                 )}
                 <div className="relative z-10">
                   <h2
-                    id="buy-heading"
+                    id="donate-heading"
                     className="font-display text-2xl font-bold tracking-tight text-white"
                   >
-                    Buy Squares
+                    Support {board.config.orgName}
                   </h2>
                   <p className="text-xs sm:text-sm text-white/85 mt-1 leading-relaxed">
-                    Pay cash to <strong className="text-white">{contactsDisplay}</strong> or Venmo below with your name
-                    {board.config.customPickEnabled
-                      ? ` (and digits for ${board.config.customPickLabel})`
+                    Optional team donation — <strong className="text-white">not required to enter or win</strong>. 100% goes to {board.config.orgName} ({board.config.fundraiserNote.toLowerCase()}).
+                    {board.config.squarePriceCents > 0
+                      ? ` Suggested: ${formatDollars(board.config.squarePriceCents)}.`
                       : ''}
-                    .
                   </p>
 
                   <div className="mt-3.5 flex items-center gap-4 bg-field-900/75 dark:bg-field-950/80 rounded-xl p-3 border border-white/10">
@@ -443,7 +434,7 @@ export function PublicBoardPage({
                           rel="noopener noreferrer"
                           className="min-h-[40px] px-3 py-1.5 rounded-lg bg-gold-500 text-field-950 text-xs sm:text-sm font-bold hover:bg-gold-400 transition-colors inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
                         >
-                          <span>Open Venmo</span>
+                          <span>Donate via Venmo</span>
                           <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
                         </a>
 
@@ -467,57 +458,69 @@ export function PublicBoardPage({
                       </div>
                     </div>
                   </div>
+
+                  <p className="text-[11px] text-white/75 mt-2.5 leading-relaxed">
+                    Or donate cash to <strong className="text-white">{contactsDisplay}</strong>. For Venmo, label notes <strong className="text-white">&ldquo;Team Donation&rdquo;</strong> only.
+                  </p>
                 </div>
               </div>
 
-              {/* Concise Pricing & Payout Split */}
+              {/* Right: Free Entry Instructions, Fixed Prizes & California Official Rules */}
               <div
                 id="pricing"
                 className="lg:col-span-7 scroll-mt-16 rounded-xl bg-surface border border-hairline p-4 sm:p-5 flex flex-col justify-between gap-3"
               >
                 <div className="space-y-3">
-                  <h2 className="font-display text-2xl font-bold tracking-tight text-ink">
-                    Pricing &amp; Payouts
+                  <h2
+                    id="enter-heading"
+                    className="font-display text-2xl font-bold tracking-tight text-ink"
+                  >
+                    Free Entry &amp; Official Rules
                   </h2>
 
                   <div className="divide-y divide-hairline">
                     <div className="pb-3 flex items-baseline justify-between gap-3">
                       <div className="min-w-0">
-                        <div className="text-sm font-semibold text-ink">Standard Random Square</div>
+                        <div className="text-sm font-semibold text-ink">
+                          Free Random Square (No Purchase Necessary)
+                        </div>
                         <p className="text-xs text-ink-muted mt-0.5 leading-relaxed">
-                          Randomly assigned on the grid · {board.config.potSplitPercent}% prize pot /{' '}
-                          {100 - board.config.potSplitPercent}% {board.config.orgName}.
+                          Ask <strong className="text-ink">{contactsDisplay}</strong> to claim a free random square on the board. Equal odds for every entrant — no payment or donation required.
                         </p>
                       </div>
                       <div className="font-mono text-lg font-bold text-field-800 dark:text-field-300 tabular-nums shrink-0">
-                        {formatDollars(board.config.squarePriceCents)}
+                        $0
                       </div>
                     </div>
 
-                    {board.config.customPickEnabled && (
-                      <div className="pt-3 flex items-baseline justify-between gap-3">
-                        <div className="min-w-0">
-                          <div className="text-sm font-semibold text-ink">
-                            {board.config.customPickLabel}
-                          </div>
-                          <p className="text-xs text-ink-muted mt-0.5 leading-relaxed">
-                            Pick exact score digits (e.g. _4 / _7) revealed immediately · 100% supports{' '}
-                            {board.config.orgName}.
-                          </p>
+                    <div className="pt-3 flex items-baseline justify-between gap-3">
+                      <div className="min-w-0">
+                        <div className="text-sm font-semibold text-ink">
+                          Fixed Team &amp; Sponsor Prizes
                         </div>
-                        <div className="font-mono text-lg font-bold text-gold-600 dark:text-gold-400 tabular-nums shrink-0">
-                          {formatDollars(board.config.americaModePriceCents)}
-                        </div>
+                        <p className="text-xs text-ink-muted mt-0.5 leading-relaxed">
+                          Prizes are fixed upfront by {board.config.orgName} &amp; sponsors, independent of donations. 0–9 digits lock randomly before kickoff.
+                        </p>
                       </div>
-                    )}
+                      <div className="font-mono text-lg font-bold text-gold-600 dark:text-gold-400 tabular-nums shrink-0">
+                        {formatDollars(board.stats.prizePotCents)}
+                      </div>
+                    </div>
                   </div>
                 </div>
 
-                <div className="pt-3 border-t border-hairline flex flex-wrap items-center justify-between gap-2 text-xs text-ink-muted">
-                  <span>Quarter split:</span>
-                  <span className="font-mono text-ink tabular-nums">
-                    Q1 {board.config.q1Pct}% · Half {board.config.q2Pct}% · Q3 {board.config.q3Pct}% · Final {board.config.q4Pct}%
-                  </span>
+                <div className="space-y-2 pt-3 border-t border-hairline">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-ink-muted">
+                    <span>Quarter prizes:</span>
+                    <span className="font-mono text-ink tabular-nums">
+                      {board.quarters
+                        .map((q) => `${q.quarter === 'Q2' ? 'Half' : q.quarter === 'Q4' ? 'Final' : q.quarter} ${formatDollars(q.prizeCents)}`)
+                        .join(' · ')}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-ink-muted leading-relaxed">
+                    No purchase or donation necessary to enter or win. A donation will not increase your chances of winning. Void where prohibited.
+                  </p>
                 </div>
               </div>
             </section>
@@ -611,7 +614,7 @@ export function PublicBoardPage({
       <footer className="border-t border-hairline bg-surface mt-6">
         <div className="max-w-7xl mx-auto px-3 sm:px-6 py-3.5 flex items-center justify-between gap-3 text-xs text-ink-muted">
           <span className="truncate">
-            {board?.config.orgName ?? 'Super Bowl Squares'} · Ask {contactsDisplay}
+            {board?.config.orgName ?? 'Super Bowl Squares'} · No purchase necessary · Ask {contactsDisplay}
           </span>
           <button
             type="button"

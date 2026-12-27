@@ -115,7 +115,8 @@ export function AdminDashboardPage({
     teamBName: '',
     squarePriceDollars: '20',
     americaModePriceDollars: '100',
-    potSplitPercent: '50',
+    fixedPrizePoolDollars: '200',
+    potSplitPercent: '0',
     venmoHandle: '',
     venmoUrl: '',
     contactPrimary: '',
@@ -173,6 +174,7 @@ export function AdminDashboardPage({
       teamBName: data.config.teamBName,
       squarePriceDollars: String(data.config.squarePriceCents / 100),
       americaModePriceDollars: String(data.config.americaModePriceCents / 100),
+      fixedPrizePoolDollars: String(data.config.fixedPrizePoolCents / 100),
       potSplitPercent: String(data.config.potSplitPercent),
       venmoHandle: data.config.venmoHandle,
       venmoUrl: data.config.venmoUrl,
@@ -324,6 +326,7 @@ export function AdminDashboardPage({
           teamBName: settingsDraft.teamBName,
           squarePriceDollars: Number(settingsDraft.squarePriceDollars),
           americaModePriceDollars: Number(settingsDraft.americaModePriceDollars),
+          fixedPrizePoolDollars: Number(settingsDraft.fixedPrizePoolDollars),
           potSplitPercent: Number(settingsDraft.potSplitPercent),
           venmoHandle: settingsDraft.venmoHandle,
           venmoUrl: settingsDraft.venmoUrl,
@@ -593,14 +596,16 @@ export function AdminDashboardPage({
               className="grid grid-cols-4 gap-px bg-hairline rounded-xl overflow-hidden border border-hairline"
             >
               <div className="bg-surface px-2.5 py-2 sm:px-4 sm:py-2.5">
-                <div className="text-[11px] text-ink-muted truncate">Collected</div>
+                <div className="text-[11px] text-ink-muted truncate">Raised</div>
                 <div className="font-mono text-sm sm:text-xl font-bold text-ink tabular-nums mt-0.5">
                   {formatDollars(overview.stats.totalCollectedCents)}
                 </div>
               </div>
 
               <div className="bg-surface px-2.5 py-2 sm:px-4 sm:py-2.5">
-                <div className="text-[11px] text-ink-muted truncate">Pot</div>
+                <div className="text-[11px] text-ink-muted truncate">
+                  {overview.config.fixedPrizePoolCents > 0 ? 'Fixed Prizes' : 'Prize Pot'}
+                </div>
                 <div className="font-mono text-sm sm:text-xl font-bold text-field-800 dark:text-field-300 tabular-nums mt-0.5">
                   {formatDollars(overview.stats.prizePotCents)}
                 </div>
@@ -614,7 +619,7 @@ export function AdminDashboardPage({
               </div>
 
               <div className="bg-surface px-2.5 py-2 sm:px-4 sm:py-2.5">
-                <div className="text-[11px] text-ink-muted truncate">Sold</div>
+                <div className="text-[11px] text-ink-muted truncate">Claimed</div>
                 <div className="font-mono text-sm sm:text-xl font-bold text-ink tabular-nums mt-0.5">
                   {overview.stats.squaresSold}
                   <span className="text-xs font-normal text-ink-muted">/100</span>
@@ -901,7 +906,7 @@ export function AdminDashboardPage({
               <div className="rounded-xl bg-surface border border-hairline overflow-hidden">
                 <div className="p-4 border-b border-hairline flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
                   <h2 className="font-display text-xl sm:text-2xl font-bold text-ink">
-                    Transactions ({overview.transactions.length})
+                    Entries &amp; Donations ({overview.transactions.length})
                   </h2>
 
                   <div className="relative sm:w-60">
@@ -970,8 +975,14 @@ export function AdminDashboardPage({
                         </div>
 
                         <div className="text-right shrink-0">
-                          <div className="font-mono font-bold text-ink tabular-nums">
-                            {formatExactDollars(tx.amountPaidCents)}
+                          <div
+                            className={`font-mono font-bold tabular-nums ${
+                              tx.amountPaidCents === 0
+                                ? 'text-field-800 dark:text-field-300'
+                                : 'text-ink'
+                            }`}
+                          >
+                            {tx.amountPaidCents === 0 ? 'Free' : formatExactDollars(tx.amountPaidCents)}
                           </div>
                           <div className="font-mono text-[10px] text-ink-muted tabular-nums">
                             {formatTimestamp(tx.createdAt)}
@@ -1002,7 +1013,25 @@ export function AdminDashboardPage({
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
                       <label className="block text-xs font-medium text-ink-muted mb-1">
-                        Square Price ($)
+                        Fixed Prize Pool ($)
+                      </label>
+                      <input
+                        type="text"
+                        inputMode="decimal"
+                        value={settingsDraft.fixedPrizePoolDollars}
+                        onChange={(e) =>
+                          setSettingsDraft((s) => ({
+                            ...s,
+                            fixedPrizePoolDollars: sanitizeDecimalInput(e.target.value),
+                          }))
+                        }
+                        className="w-full h-11 px-3 rounded-lg border border-hairline bg-surface font-mono text-base sm:text-sm text-ink tabular-nums focus:border-field-800 dark:focus:border-gold-400 focus:outline-none"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-medium text-ink-muted mb-1">
+                        Suggested Donation ($)
                       </label>
                       <input
                         type="text"
@@ -1018,7 +1047,7 @@ export function AdminDashboardPage({
                       />
                     </div>
 
-                    <div>
+                    <div className="sm:col-span-2">
                       <label className="block text-xs font-medium text-ink-muted mb-1">
                         Venmo Handle
                       </label>
@@ -1094,6 +1123,9 @@ export function AdminDashboardPage({
                         Allow custom score-digit picks
                       </span>
                     </label>
+                    <p className="text-[11px] text-ink-muted leading-snug">
+                      Keep off in California so free and donating entrants have equal odds.
+                    </p>
 
                     {settingsDraft.customPickEnabled && (
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-hairline">
@@ -1179,7 +1211,7 @@ export function AdminDashboardPage({
                       <div className="space-y-2.5">
                         <div>
                           <label className="block text-xs font-medium text-ink-muted mb-1">
-                            Prize Pot Split (%)
+                            Donation Pot Split (%)
                           </label>
                           <input
                             type="text"
@@ -1194,6 +1226,9 @@ export function AdminDashboardPage({
                             }
                             className="w-full h-10 px-3 rounded-lg border border-hairline bg-surface font-mono text-base sm:text-sm text-ink tabular-nums focus:border-field-800 dark:focus:border-gold-400 focus:outline-none"
                           />
+                          <p className="text-[11px] text-ink-muted mt-1 leading-snug">
+                            Keep at 0% so 100% of optional donations stay with the team and prizes come from the Fixed Prize Pool.
+                          </p>
                         </div>
 
                         <div>

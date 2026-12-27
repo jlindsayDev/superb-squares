@@ -17,6 +17,7 @@ interface AdminPurchaseFormProps {
 
 const DIGITS = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9] as const;
 const MAX_SQUARES_PER_PURCHASE = 5;
+type PaymentMethod = 'Free Entry' | 'Venmo' | 'Cash' | 'Check' | 'Other';
 
 function sanitizeDecimalInput(raw: string): string {
   const cleaned = raw.replace(/[^0-9.]/g, '');
@@ -34,13 +35,14 @@ export function AdminPurchaseForm({ overview, boardSlug, onSuccess }: AdminPurch
   const [supporterContact, setSupporterContact] = useState('');
 
   const [purchaseMode, setPurchaseMode] = useState<PurchaseMode>('standard');
+  const [entryType, setEntryType] = useState<'donation' | 'free'>('donation');
   const [squareCount, setSquareCount] = useState<number>(1);
   const [amountDollars, setAmountDollars] = useState<string>(
     String(config.squarePriceCents / 100)
   );
   const [teamADigit, setTeamADigit] = useState<number | null>(null);
   const [teamBDigit, setTeamBDigit] = useState<number | null>(null);
-  const [paymentMethod, setPaymentMethod] = useState<'Venmo' | 'Cash' | 'Other'>('Venmo');
+  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('Venmo');
   const [notes, setNotes] = useState('');
 
   const [submitting, setSubmitting] = useState(false);
@@ -69,19 +71,39 @@ export function AdminPurchaseForm({ overview, boardSlug, onSuccess }: AdminPurch
 
   const effectiveMode: PurchaseMode = config.customPickEnabled ? purchaseMode : 'standard';
 
-  // Keep default dollar amount synced when mode, quantity, or configured prices change
+  // Keep default dollar amount synced when mode, entry type, quantity, or configured amounts change
   useEffect(() => {
     if (effectiveMode === 'america_mode') {
+      setEntryType('donation');
       setAmountDollars(String(config.americaModePriceCents / 100));
+      setPaymentMethod((prev) => (prev === 'Free Entry' ? 'Venmo' : prev));
+    } else if (entryType === 'free') {
+      setAmountDollars('0');
+      setPaymentMethod('Free Entry');
     } else {
       setAmountDollars(String((squareCount * config.squarePriceCents) / 100));
     }
-  }, [effectiveMode, squareCount, config.squarePriceCents, config.americaModePriceCents]);
+  }, [effectiveMode, entryType, squareCount, config.squarePriceCents, config.americaModePriceCents]);
+
+  function handleEntryTypeChange(nextType: 'donation' | 'free') {
+    setEntryType(nextType);
+    if (nextType === 'free') {
+      setAmountDollars('0');
+      setPaymentMethod('Free Entry');
+    } else {
+      setAmountDollars(String((squareCount * config.squarePriceCents) / 100));
+      setPaymentMethod((prev) => (prev === 'Free Entry' ? 'Venmo' : prev));
+    }
+  }
 
   function handleSquareCountSelect(nextCount: number) {
     const clamped = Math.max(1, Math.min(maxSelectableSquares, nextCount));
     setSquareCount(clamped);
-    setAmountDollars(String((clamped * config.squarePriceCents) / 100));
+    if (entryType === 'free') {
+      setAmountDollars('0');
+    } else {
+      setAmountDollars(String((clamped * config.squarePriceCents) / 100));
+    }
   }
 
   const financialPreview = useMemo(() => {
@@ -159,18 +181,18 @@ export function AdminPurchaseForm({ overview, boardSlug, onSuccess }: AdminPurch
     e.preventDefault();
     setError(null);
 
-    const numericAmount = Number(amountDollars);
-    if (!Number.isFinite(numericAmount) || numericAmount < 1) {
-      setError('Enter a valid payment amount of at least $1.');
+    const numericAmount = entryType === 'free' && effectiveMode === 'standard' ? 0 : Number(amountDollars);
+    if (!Number.isFinite(numericAmount) || numericAmount < 0) {
+      setError('Enter a valid amount ($0 for a free entry).');
       return;
     }
 
     if (supporterType === 'returning' && !selectedSupporterId) {
-      setError('Select a returning supporter.');
+      setError('Select a returning entrant.');
       return;
     }
     if (supporterType === 'new' && !supporterName.trim()) {
-      setError('Enter the supporter name.');
+      setError('Enter the entrant name.');
       return;
     }
     if (effectiveMode === 'america_mode') {
@@ -209,7 +231,7 @@ export function AdminPurchaseForm({ overview, boardSlug, onSuccess }: AdminPurch
       });
       const data = await res.json();
       if (!res.ok) {
-        throw new Error(data.error || 'Could not record purchase.');
+        throw new Error(data.error || 'Could not record entry.');
       }
 
       const updatedOverview = data.overview as AdminOverviewResponse;
@@ -248,16 +270,18 @@ export function AdminPurchaseForm({ overview, boardSlug, onSuccess }: AdminPurch
       setSquareCount(1);
       setNotes('');
       setAmountDollars(
-        String(
-          (effectiveMode === 'america_mode'
-            ? updatedOverview.config.americaModePriceCents
-            : updatedOverview.config.squarePriceCents) / 100
-        )
+        entryType === 'free' && effectiveMode === 'standard'
+          ? '0'
+          : String(
+              (effectiveMode === 'america_mode'
+                ? updatedOverview.config.americaModePriceCents
+                : updatedOverview.config.squarePriceCents) / 100
+            )
       );
 
       onSuccess(updatedOverview, toastMsg);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to save purchase.');
+      setError(err instanceof Error ? err.message : 'Failed to save entry.');
     } finally {
       setSubmitting(false);
     }
@@ -270,7 +294,7 @@ export function AdminPurchaseForm({ overview, boardSlug, onSuccess }: AdminPurch
     >
       <div className="flex items-baseline justify-between gap-2 pb-3 border-b border-hairline">
         <h2 className="font-display text-xl sm:text-2xl font-bold text-ink">
-          Record Purchase
+          Record Entry / Donation
         </h2>
         <span className="font-mono text-xs text-field-800 dark:text-field-300 font-semibold tabular-nums">
           {stats.squaresRemaining} open
@@ -280,7 +304,7 @@ export function AdminPurchaseForm({ overview, boardSlug, onSuccess }: AdminPurch
       {/* Supporter */}
       <div className="space-y-2.5">
         <div className="flex items-center justify-between gap-2">
-          <label className="text-xs font-semibold text-ink">Supporter</label>
+          <label className="text-xs font-semibold text-ink">Entrant / Supporter</label>
           {supporters.length > 0 && (
             <div className="inline-flex p-0.5 rounded-lg bg-chalk border border-hairline">
               <button
@@ -399,57 +423,105 @@ export function AdminPurchaseForm({ overview, boardSlug, onSuccess }: AdminPurch
         </div>
       )}
 
-      {/* Quantity Select + Payment Details (or Score-Digit Pickers) */}
+      {/* Quantity Select + Optional Donation / Free Entry Details (or Score-Digit Pickers) */}
       {effectiveMode === 'standard' ? (
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-          <div>
-            <label htmlFor="square-qty" className="block text-xs font-medium text-ink-muted mb-1">
-              Squares
-            </label>
-            <select
-              id="square-qty"
-              value={squareCount}
-              onChange={(e) => handleSquareCountSelect(Number(e.target.value))}
-              className="w-full h-11 px-3 rounded-lg border border-hairline bg-surface text-base sm:text-sm font-medium text-ink focus:border-field-800 dark:focus:border-gold-400 focus:outline-none"
+        <div className="space-y-3">
+          {/* Free Entry ($0) vs Optional Donation quick switch */}
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              onClick={() => handleEntryTypeChange('donation')}
+              aria-pressed={entryType === 'donation'}
+              className={`min-h-[42px] px-3 py-1.5 rounded-lg border text-xs sm:text-sm font-semibold transition-colors cursor-pointer ${
+                entryType === 'donation'
+                  ? 'border-field-800 dark:border-field-400 bg-field-50 dark:bg-field-900/40 text-field-900 dark:text-field-200'
+                  : 'border-hairline bg-surface text-ink-muted hover:text-ink'
+              }`}
             >
-              {Array.from({ length: maxSelectableSquares }, (_, i) => i + 1).map((n) => (
-                <option key={n} value={n}>
-                  {n} {n === 1 ? 'square' : 'squares'} ({formatDollars(n * config.squarePriceCents)})
-                </option>
-              ))}
-            </select>
+              Optional Donation
+            </button>
+            <button
+              type="button"
+              onClick={() => handleEntryTypeChange('free')}
+              aria-pressed={entryType === 'free'}
+              className={`min-h-[42px] px-3 py-1.5 rounded-lg border text-xs sm:text-sm font-semibold transition-colors cursor-pointer ${
+                entryType === 'free'
+                  ? 'border-field-800 dark:border-field-400 bg-field-50 dark:bg-field-900/40 text-field-900 dark:text-field-200'
+                  : 'border-hairline bg-surface text-ink-muted hover:text-ink'
+              }`}
+            >
+              Free Entry ($0)
+            </button>
           </div>
 
-          <div className="grid grid-cols-2 sm:col-span-2 gap-2.5">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
             <div>
-              <label htmlFor="donation-amt" className="block text-xs font-medium text-ink-muted mb-1">
-                Paid ($)
-              </label>
-              <input
-                id="donation-amt"
-                type="text"
-                inputMode="decimal"
-                autoComplete="off"
-                value={amountDollars}
-                onChange={(e) => setAmountDollars(sanitizeDecimalInput(e.target.value))}
-                className="w-full h-11 px-3 rounded-lg border border-hairline bg-surface font-mono text-base sm:text-sm text-ink tabular-nums focus:border-field-800 dark:focus:border-gold-400 focus:outline-none"
-              />
-            </div>
-
-            <div>
-              <label htmlFor="payment-method" className="block text-xs font-medium text-ink-muted mb-1">
-                Method
+              <label htmlFor="square-qty" className="block text-xs font-medium text-ink-muted mb-1">
+                Squares
               </label>
               <select
-                id="payment-method"
-                value={paymentMethod}
-                onChange={(e) => setPaymentMethod(e.target.value as 'Venmo' | 'Cash' | 'Other')}
-                className="w-full h-11 px-3 rounded-lg border border-hairline bg-surface text-base sm:text-sm text-ink focus:border-field-800 dark:focus:border-gold-400 focus:outline-none"
+                id="square-qty"
+                value={squareCount}
+                onChange={(e) => handleSquareCountSelect(Number(e.target.value))}
+                className="w-full h-11 px-3 rounded-lg border border-hairline bg-surface text-base sm:text-sm font-medium text-ink focus:border-field-800 dark:focus:border-gold-400 focus:outline-none"
               >
-                <option value="Venmo">Venmo</option>
-                <option value="Cash">Cash</option>
-                <option value="Other">Other</option>
+                {Array.from({ length: maxSelectableSquares }, (_, i) => i + 1).map((n) => (
+                  <option key={n} value={n}>
+                    {n} {n === 1 ? 'square' : 'squares'}
+                    {entryType === 'free'
+                      ? ' (Free)'
+                      : config.squarePriceCents > 0
+                        ? ` (${formatDollars(n * config.squarePriceCents)} suggested)`
+                        : ''}
+                  </option>
+                ))}
               </select>
+            </div>
+
+            <div className="grid grid-cols-2 sm:col-span-2 gap-2.5">
+              <div>
+                <label htmlFor="donation-amt" className="block text-xs font-medium text-ink-muted mb-1">
+                  Donation ($)
+                </label>
+                <input
+                  id="donation-amt"
+                  type="text"
+                  inputMode="decimal"
+                  autoComplete="off"
+                  disabled={entryType === 'free'}
+                  value={entryType === 'free' ? '0' : amountDollars}
+                  onChange={(e) => setAmountDollars(sanitizeDecimalInput(e.target.value))}
+                  className="w-full h-11 px-3 rounded-lg border border-hairline bg-surface disabled:bg-chalk disabled:text-ink-muted font-mono text-base sm:text-sm text-ink tabular-nums focus:border-field-800 dark:focus:border-gold-400 focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <label htmlFor="payment-method" className="block text-xs font-medium text-ink-muted mb-1">
+                  Method
+                </label>
+                <select
+                  id="payment-method"
+                  value={paymentMethod}
+                  onChange={(e) => {
+                    const next = e.target.value as PaymentMethod;
+                    setPaymentMethod(next);
+                    if (next === 'Free Entry') {
+                      setEntryType('free');
+                      setAmountDollars('0');
+                    } else if (entryType === 'free') {
+                      setEntryType('donation');
+                      setAmountDollars(String((squareCount * config.squarePriceCents) / 100));
+                    }
+                  }}
+                  className="w-full h-11 px-3 rounded-lg border border-hairline bg-surface text-base sm:text-sm text-ink focus:border-field-800 dark:focus:border-gold-400 focus:outline-none"
+                >
+                  <option value="Free Entry">Free Entry</option>
+                  <option value="Venmo">Venmo</option>
+                  <option value="Cash">Cash</option>
+                  <option value="Check">Check</option>
+                  <option value="Other">Other</option>
+                </select>
+              </div>
             </div>
           </div>
         </div>
@@ -458,7 +530,7 @@ export function AdminPurchaseForm({ overview, boardSlug, onSuccess }: AdminPurch
           <div className="grid grid-cols-2 gap-2.5">
             <div>
               <label htmlFor="am-amount" className="block text-xs font-medium text-ink-muted mb-1">
-                Paid ($)
+                Donation ($)
               </label>
               <input
                 id="am-amount"
@@ -478,11 +550,12 @@ export function AdminPurchaseForm({ overview, boardSlug, onSuccess }: AdminPurch
               <select
                 id="am-method"
                 value={paymentMethod}
-                onChange={(e) => setPaymentMethod(e.target.value as 'Venmo' | 'Cash' | 'Other')}
+                onChange={(e) => setPaymentMethod(e.target.value as PaymentMethod)}
                 className="w-full h-11 px-3 rounded-lg border border-hairline bg-surface text-base sm:text-sm text-ink focus:border-field-800 dark:focus:border-gold-400 focus:outline-none"
               >
                 <option value="Venmo">Venmo</option>
                 <option value="Cash">Cash</option>
+                <option value="Check">Check</option>
                 <option value="Other">Other</option>
               </select>
             </div>
@@ -651,7 +724,7 @@ export function AdminPurchaseForm({ overview, boardSlug, onSuccess }: AdminPurch
           type="text"
           value={notes}
           onChange={(e) => setNotes(e.target.value)}
-          placeholder="e.g. Paid cash at practice"
+          placeholder="e.g. Free entry request or cash at practice"
           maxLength={240}
           className="w-full h-11 px-3 rounded-lg border border-hairline bg-surface text-base sm:text-sm text-ink placeholder:text-ink-muted/65 focus:border-field-800 dark:focus:border-gold-400 focus:outline-none"
         />
@@ -660,15 +733,31 @@ export function AdminPurchaseForm({ overview, boardSlug, onSuccess }: AdminPurch
       {/* Live Split Summary + Submit */}
       <div className="pt-3 border-t border-hairline flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div className="text-xs text-ink-muted">
-          Pot{' '}
-          <strong className="font-mono text-field-800 dark:text-field-300 tabular-nums">
-            {formatDollars(financialPreview.potCents)}
-          </strong>
-          {' · '}
-          {config.orgName}{' '}
-          <strong className="font-mono text-gold-600 dark:text-gold-400 tabular-nums">
-            {formatDollars(financialPreview.teamNetCents)}
-          </strong>
+          {financialPreview.paidCents === 0 ? (
+            <span>
+              <strong className="font-mono text-field-800 dark:text-field-300">Free entry ($0)</strong>
+              {' · '}Equal odds
+            </span>
+          ) : config.potSplitPercent === 0 ? (
+            <span>
+              100% supports {config.orgName}{' '}
+              <strong className="font-mono text-gold-600 dark:text-gold-400 tabular-nums">
+                {formatDollars(financialPreview.teamNetCents)}
+              </strong>
+            </span>
+          ) : (
+            <>
+              Pot{' '}
+              <strong className="font-mono text-field-800 dark:text-field-300 tabular-nums">
+                {formatDollars(financialPreview.potCents)}
+              </strong>
+              {' · '}
+              {config.orgName}{' '}
+              <strong className="font-mono text-gold-600 dark:text-gold-400 tabular-nums">
+                {formatDollars(financialPreview.teamNetCents)}
+              </strong>
+            </>
+          )}
         </div>
 
         <button
