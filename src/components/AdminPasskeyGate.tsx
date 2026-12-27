@@ -394,7 +394,7 @@ export function AdminPasskeyGate({
                   onChange={(e) => setDeviceLabel(e.target.value)}
                   placeholder="e.g. Josh Lindsay"
                   maxLength={60}
-                  className="w-full h-11 px-3.5 rounded-lg border border-hairline bg-surface text-sm text-ink placeholder:text-ink-muted/65 focus:border-field-800 dark:focus:border-gold-400 focus:outline-none"
+                  className="w-full h-11 px-3.5 rounded-lg border border-hairline bg-surface text-base sm:text-sm text-ink placeholder:text-ink-muted/65 focus:border-field-800 dark:focus:border-gold-400 focus:outline-none"
                 />
               </div>
 

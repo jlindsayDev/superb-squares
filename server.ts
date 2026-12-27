@@ -1490,7 +1490,8 @@ async function startServer(): Promise<void> {
         server: {
           middlewareMode: true,
           allowedHosts: true,
-          hmr: { server: httpServer },
+          hmr: disableHmr ? false : { server: httpServer },
+          ws: disableHmr ? false : undefined,
           watch: disableHmr ? null : undefined,
         },
         appType: 'spa',
@@ -1523,7 +1524,7 @@ async function startServer(): Promise<void> {
   });
 
   httpServer.listen(PORT, HOST, () => {
-    console.log(`Super Bowl Squares server running on http://${HOST}:${PORT}`);
+    console.log(`Server running on http://localhost:${PORT} (bound to ${HOST}:${PORT})`);
   });
 
   const shutdown = () => {
