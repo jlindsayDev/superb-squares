@@ -382,7 +382,7 @@ export function AdminPurchaseForm({ overview, boardSlug, onSuccess }: AdminPurch
             onClick={() => setPurchaseMode('america_mode')}
             className={`min-h-[44px] px-3 py-2 rounded-lg border text-left transition-all cursor-pointer ${
               effectiveMode === 'america_mode'
-                ? 'border-gold-600 dark:border-gold-400 bg-gold-50 dark:bg-[#2a2310] ring-1 ring-gold-500/30'
+                ? 'border-gold-600 dark:border-gold-400 bg-gold-50 dark:bg-pick-surface ring-1 ring-gold-500/30'
                 : 'border-hairline bg-surface hover:bg-chalk/60'
             }`}
           >
@@ -536,7 +536,7 @@ export function AdminPurchaseForm({ overview, boardSlug, onSuccess }: AdminPurch
                           : isUnavailable
                             ? 'bg-surface/40 border-hairline text-ink-muted/45 line-through'
                             : isRevealed
-                              ? 'bg-gold-50 dark:bg-[#2a2310] border-gold-500/60 text-ink'
+                              ? 'bg-gold-50 dark:bg-pick-surface border-gold-500/60 text-ink'
                               : 'bg-surface border-hairline text-ink hover:border-field-800 dark:hover:border-gold-400'
                       }`}
                     >
@@ -584,7 +584,7 @@ export function AdminPurchaseForm({ overview, boardSlug, onSuccess }: AdminPurch
                           : isUnavailable
                             ? 'bg-surface/40 border-hairline text-ink-muted/45 line-through'
                             : isRevealed
-                              ? 'bg-gold-50 dark:bg-[#2a2310] border-gold-500/60 text-ink'
+                              ? 'bg-gold-50 dark:bg-pick-surface border-gold-500/60 text-ink'
                               : 'bg-surface border-hairline text-ink hover:border-field-800 dark:hover:border-gold-400'
                       }`}
                     >
@@ -602,7 +602,7 @@ export function AdminPurchaseForm({ overview, boardSlug, onSuccess }: AdminPurch
                   selectedPairEvaluation.status === 'open'
                     ? 'bg-field-50 dark:bg-field-900/40 border-field-800/20 dark:border-field-600/40 text-field-900 dark:text-field-300'
                     : selectedPairEvaluation.status === 'relocate_standard'
-                      ? 'bg-gold-50 dark:bg-[#2a2310] border-gold-500/50 text-ink'
+                      ? 'bg-gold-50 dark:bg-pick-surface border-gold-500/50 text-ink'
                       : 'bg-red-50 dark:bg-red-950/50 border-red-200 dark:border-red-800/60 text-red-900 dark:text-red-200'
                 }`}
               >

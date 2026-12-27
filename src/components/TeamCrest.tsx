@@ -1,9 +1,11 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { HOTSHOTS_BRAND_ASSETS, isHotshotsOrg } from '../lib/orgTheme.ts';
 
 interface TeamCrestProps {
   orgId?: string;
   orgName?: string;
   shortMark?: string;
+  surface?: 'auto' | 'dark';
   className?: string;
 }
 
@@ -13,12 +15,57 @@ export function TeamCrest({
   orgId = 'bobcats',
   orgName = 'Super Bowl Squares',
   shortMark = 'SB',
+  surface = 'auto',
   className = 'w-12 h-12',
 }: TeamCrestProps) {
   const [imageFailed, setImageFailed] = useState(false);
 
+  useEffect(() => {
+    setImageFailed(false);
+  }, [orgId]);
+
   const isBobcats = orgId === 'bobcats';
+  const isHotshots = isHotshotsOrg(orgId);
   const monogram = (shortMark || orgName.slice(0, 2) || 'SB').trim().toUpperCase().slice(0, 3);
+
+  if (isHotshots && !imageFailed) {
+    if (surface === 'dark') {
+      return (
+        <div
+          className={`${className} rounded-xl bg-[#352068] flex items-center justify-center shrink-0`}
+        >
+          <img
+            src={HOTSHOTS_BRAND_ASSETS.orbitSunsetCream}
+            alt={`${orgName} Orbit H insignia`}
+            referrerPolicy="no-referrer"
+            onError={() => setImageFailed(true)}
+            className="w-full h-full object-contain"
+          />
+        </div>
+      );
+    }
+
+    return (
+      <div
+        className={`${className} rounded-xl bg-[#FFF2E1] dark:bg-[#352068] flex items-center justify-center shrink-0`}
+      >
+        <img
+          src={HOTSHOTS_BRAND_ASSETS.orbitSunsetPurple}
+          alt={`${orgName} Orbit H insignia`}
+          referrerPolicy="no-referrer"
+          onError={() => setImageFailed(true)}
+          className="w-full h-full object-contain dark:hidden"
+        />
+        <img
+          src={HOTSHOTS_BRAND_ASSETS.orbitSunsetCream}
+          alt={`${orgName} Orbit H insignia`}
+          referrerPolicy="no-referrer"
+          onError={() => setImageFailed(true)}
+          className="w-full h-full object-contain hidden dark:block"
+        />
+      </div>
+    );
+  }
 
   if (!isBobcats || imageFailed) {
     return (
@@ -29,7 +76,8 @@ export function TeamCrest({
         <svg viewBox="0 0 40 40" className="w-4/5 h-4/5" fill="none" aria-hidden="true">
           <path
             d="M20 3.5L34.5 9.5V20.8C34.5 28.9 28.1 34.4 20 37C11.9 34.4 5.5 28.9 5.5 20.8V9.5L20 3.5Z"
-            fill="#14452F"
+            fill="currentColor"
+            className="text-field-800"
             stroke="#D4A017"
             strokeWidth="2.4"
           />

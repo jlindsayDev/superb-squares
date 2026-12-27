@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200">
+  <title>Palm Springs Hotshots — Classic Sunset A</title>
+  <desc>Approved five-band circular sun. Transparent separators; flat brand colors.</desc>
+  <defs><clipPath id="sun-disc"><circle cx="100" cy="100" r="82"/></clipPath></defs>
+  <g clip-path="url(#sun-disc)">
+    <path fill="#FF4D4D" d="M18 18H182V48H18Z"/>
+    <path fill="#FF8A00" d="M18 51H182V81H18Z M18 84H182V114H18Z"/>
+    <path fill="#FFC65C" d="M18 117H182V147H18Z M18 150H182V182H18Z"/>
+  </g>
+</svg>

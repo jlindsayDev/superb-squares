@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { startAuthentication, startRegistration } from '@simplewebauthn/browser';
 import type { AuthStatusResponse, InviteStatusResponse } from '../shared/types.ts';
 import { apiUrl, getBoardHeaders } from '../lib/boardClient.ts';
+import { applyOrgTheme, isHotshotsOrg } from '../lib/orgTheme.ts';
 import { TeamCrest } from './TeamCrest.tsx';
 import { ThemeToggle } from './ThemeToggle.tsx';
 import {
@@ -98,11 +99,16 @@ export function AdminPasskeyGate({
     };
   }, [boardSlug, initialInviteToken, onAuthenticated]);
 
-  const activeOrgId = inviteInfo?.orgId ?? status?.orgId ?? 'bobcats';
+  const activeOrgId = inviteInfo?.orgId ?? status?.orgId ?? boardSlug ?? 'bobcats';
   const activeOrgName = inviteInfo?.orgName ?? status?.orgName ?? 'Organizer';
   const activeOrgSubtitle =
     inviteInfo?.orgSubtitle ?? status?.orgSubtitle ?? 'Super Bowl Squares Fundraiser';
   const activeOrgShortMark = inviteInfo?.orgShortMark ?? status?.orgShortMark ?? 'SB';
+  const isHotshots = isHotshotsOrg(activeOrgId);
+
+  useEffect(() => {
+    applyOrgTheme(activeOrgId);
+  }, [activeOrgId]);
 
   useEffect(() => {
     if (activeOrgName) {
@@ -317,7 +323,9 @@ export function AdminPasskeyGate({
           </div>
         )}
 
-        <div className="mt-4 rounded-2xl bg-surface border border-hairline p-6 sm:p-8">
+        <div className="mt-4 rounded-2xl overflow-hidden bg-surface border border-hairline">
+          {isHotshots && <div className="h-[3px] w-full hotshots-sunset-rule" aria-hidden="true" />}
+          <div className="p-6 sm:p-8">
           <div className="flex items-center gap-4">
             <TeamCrest
               orgId={activeOrgId}
@@ -473,6 +481,7 @@ export function AdminPasskeyGate({
               to use Face ID, Touch ID, or a hardware passkey.
             </p>
           )}
+          </div>
         </div>
       </div>
 

@@ -9,6 +9,7 @@ import {
   formatTimestamp,
 } from '../lib/format.ts';
 import { countRevealedAxisNumbers } from '../shared/americaMode.ts';
+import { applyOrgTheme, HOTSHOTS_BRAND_ASSETS, isHotshotsOrg } from '../lib/orgTheme.ts';
 import { AdminPasskeyGate } from './AdminPasskeyGate.tsx';
 import { AdminPurchaseForm } from './AdminPurchaseForm.tsx';
 import { ThemeToggle } from './ThemeToggle.tsx';
@@ -217,6 +218,13 @@ export function AdminDashboardPage({
       void fetchOverview();
     }
   }, [authenticated, fetchOverview]);
+
+  const activeOrgId = overview?.config.orgId ?? boardSlug;
+  const isHotshots = isHotshotsOrg(activeOrgId);
+
+  useEffect(() => {
+    applyOrgTheme(activeOrgId);
+  }, [activeOrgId]);
 
   useEffect(() => {
     if (overview?.config.orgName) {
@@ -478,9 +486,19 @@ export function AdminDashboardPage({
     <div className="min-h-screen bg-chalk text-ink flex flex-col">
       {/* Compact Admin Top Bar */}
       <header className="sticky top-0 z-30 bg-field-900 dark:bg-field-950 text-white border-b border-field-950 dark:border-hairline">
+        {isHotshots && <div className="h-[3px] w-full hotshots-sunset-rule" aria-hidden="true" />}
         <div className="max-w-7xl mx-auto px-3 sm:px-6 h-12 sm:h-14 flex items-center justify-between gap-3">
-          <div className="font-display text-lg sm:text-2xl font-bold tracking-tight whitespace-nowrap shrink-0">
-            {overview?.config.orgName ? `${overview.config.orgName} Admin` : 'Admin'}
+          <div className="inline-flex items-center gap-2 font-display text-lg sm:text-2xl font-bold tracking-tight whitespace-nowrap shrink-0">
+            {isHotshots && (
+              <img
+                src={HOTSHOTS_BRAND_ASSETS.orbitSunsetCream}
+                alt=""
+                aria-hidden="true"
+                referrerPolicy="no-referrer"
+                className="w-7 h-7 object-contain shrink-0"
+              />
+            )}
+            <span>{overview?.config.orgName ? `${overview.config.orgName} Admin` : 'Admin'}</span>
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
@@ -796,7 +814,7 @@ export function AdminDashboardPage({
                                     key={`a-num-${idx}`}
                                     className={`h-8 rounded-md border flex items-center justify-center font-mono text-xs font-bold tabular-nums ${
                                       isPreLockPinned
-                                        ? 'border-gold-500/60 bg-gold-100 dark:bg-[#342a10] text-gold-600 dark:text-gold-300'
+                                        ? 'border-gold-500/60 bg-gold-100 dark:bg-pick-surface-strong text-gold-600 dark:text-gold-300'
                                         : 'border-hairline bg-chalk text-field-900 dark:text-field-300'
                                     }`}
                                   >
@@ -820,7 +838,7 @@ export function AdminDashboardPage({
                                     key={`b-num-${idx}`}
                                     className={`h-8 rounded-md border flex items-center justify-center font-mono text-xs font-bold tabular-nums ${
                                       isPreLockPinned
-                                        ? 'border-gold-500/60 bg-gold-100 dark:bg-[#342a10] text-gold-600 dark:text-gold-300'
+                                        ? 'border-gold-500/60 bg-gold-100 dark:bg-pick-surface-strong text-gold-600 dark:text-gold-300'
                                         : 'border-hairline bg-chalk text-field-900 dark:text-field-300'
                                     }`}
                                   >
@@ -848,7 +866,7 @@ export function AdminDashboardPage({
                             <span>{hasPinned ? 'Draw & Lock Remaining' : 'Draw & Lock 0–9 Numbers'}</span>
                           </button>
                         ) : (
-                          <div className="rounded-lg bg-gold-50 dark:bg-[#2a2310] border border-gold-500 p-3 space-y-2.5">
+                          <div className="rounded-lg bg-gold-50 dark:bg-pick-surface border border-gold-500 p-3 space-y-2.5">
                             <p className="text-xs text-ink font-medium">
                               Permanently draw and lock 0–9 digits for {overview.config.orgName}?
                             </p>

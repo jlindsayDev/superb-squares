@@ -3,6 +3,12 @@ import type { PublicBoardResponse, QuarterResult } from '../shared/types.ts';
 import { formatContactList } from '../shared/orgs.ts';
 import { apiUrl } from '../lib/boardClient.ts';
 import { formatDollars, getSafeExternalHref } from '../lib/format.ts';
+import {
+  applyOrgTheme,
+  getOrgQrColor,
+  HOTSHOTS_BRAND_ASSETS,
+  isHotshotsOrg,
+} from '../lib/orgTheme.ts';
 import { TeamCrest } from './TeamCrest.tsx';
 import { PublicScoreboard } from './PublicScoreboard.tsx';
 import { SquaresGrid } from './SquaresGrid.tsx';
@@ -79,6 +85,13 @@ export function PublicBoardPage({
     }
   }, [board?.config.orgName]);
 
+  const activeOrgId = board?.config.orgId ?? boardSlug;
+  const isHotshots = isHotshotsOrg(activeOrgId);
+
+  useEffect(() => {
+    applyOrgTheme(activeOrgId);
+  }, [activeOrgId]);
+
   function handleSelectQuarter(q: QuarterResult) {
     if (!q.winningSquare) return;
     setHighlightedSupporterId(null);
@@ -128,12 +141,33 @@ export function PublicBoardPage({
     <div className="min-h-screen flex flex-col bg-chalk text-ink">
       {/* Compact 3-Zone Top Bar */}
       <header className="sticky top-0 z-30 bg-surface/95 backdrop-blur-sm border-b border-hairline">
+        {isHotshots && <div className="h-[3px] w-full hotshots-sunset-rule" aria-hidden="true" />}
         <div className="max-w-7xl mx-auto px-3 sm:px-6 h-12 sm:h-14 flex items-center justify-between gap-4 sm:gap-8">
           <a
             href="#top"
-            className="font-display text-lg sm:text-2xl font-bold tracking-tight text-field-900 dark:text-field-300 whitespace-nowrap shrink-0"
+            className="inline-flex items-center gap-2 font-display text-lg sm:text-2xl font-bold tracking-tight text-field-900 dark:text-field-300 whitespace-nowrap shrink-0"
           >
-            {board?.config.orgName ? `${board.config.orgName} Squares` : 'Super Bowl Squares'}
+            {isHotshots && (
+              <>
+                <img
+                  src={HOTSHOTS_BRAND_ASSETS.orbitSunsetPurple}
+                  alt=""
+                  aria-hidden="true"
+                  referrerPolicy="no-referrer"
+                  className="w-7 h-7 sm:w-8 sm:h-8 object-contain shrink-0 dark:hidden"
+                />
+                <img
+                  src={HOTSHOTS_BRAND_ASSETS.orbitSunsetCream}
+                  alt=""
+                  aria-hidden="true"
+                  referrerPolicy="no-referrer"
+                  className="w-7 h-7 sm:w-8 sm:h-8 object-contain shrink-0 hidden dark:block"
+                />
+              </>
+            )}
+            <span>
+              {board?.config.orgName ? `${board.config.orgName} Squares` : 'Super Bowl Squares'}
+            </span>
           </a>
 
           <nav
@@ -235,26 +269,62 @@ export function PublicBoardPage({
 
             {/* Compact Hero Row + Single-Line 4-Metric Strip */}
             <section className="space-y-2.5">
-              <div className="flex items-center gap-3">
-                <TeamCrest
-                  orgId={board.config.orgId}
-                  orgName={board.config.orgName}
-                  shortMark={board.config.orgShortMark}
-                  className="w-10 h-10 sm:w-12 sm:h-12 border border-hairline p-0.5"
-                />
-                <div className="min-w-0">
-                  <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-ink leading-none">
-                    {board.config.orgName} Super Bowl Squares
-                  </h1>
-                  <p className="text-xs text-ink-muted mt-1 truncate">
-                    {board.config.teamAName} vs. {board.config.teamBName} ·{' '}
-                    {board.config.potSplitPercent}/{100 - board.config.potSplitPercent} split
-                    {board.config.customPickEnabled
-                      ? ` · ${board.config.customPickLabel} ${formatDollars(board.config.americaModePriceCents)}`
-                      : ''}
-                  </p>
+              {isHotshots ? (
+                <div className="relative rounded-xl overflow-hidden bg-[#352068] border border-[#352068]/25 dark:border-hairline">
+                  <img
+                    src={HOTSHOTS_BRAND_ASSETS.desertLandscape}
+                    alt=""
+                    aria-hidden="true"
+                    referrerPolicy="no-referrer"
+                    className="absolute inset-0 w-full h-full object-cover object-right-bottom opacity-90 pointer-events-none select-none"
+                  />
+                  <div
+                    aria-hidden="true"
+                    className="absolute inset-0 bg-gradient-to-r from-[#352068] via-[#352068]/90 to-[#352068]/35"
+                  />
+                  <div className="relative z-10 px-3.5 py-2.5 sm:px-5 sm:py-3.5 flex items-center gap-3.5 sm:gap-5">
+                    <img
+                      src={HOTSHOTS_BRAND_ASSETS.lockupCream}
+                      alt={`${board.config.orgName} wordmark and classic sunset`}
+                      referrerPolicy="no-referrer"
+                      className="h-11 sm:h-14 w-auto object-contain shrink-0"
+                    />
+                    <div className="min-w-0">
+                      <h1 className="font-display text-xl sm:text-3xl font-black tracking-tight text-[#FFF2E1] leading-none">
+                        Super Bowl Squares
+                      </h1>
+                      <p className="text-xs text-[#FFF2E1]/90 mt-1 truncate">
+                        {board.config.teamAName} vs. {board.config.teamBName} ·{' '}
+                        {board.config.potSplitPercent}/{100 - board.config.potSplitPercent} split
+                        {board.config.customPickEnabled
+                          ? ` · ${board.config.customPickLabel} ${formatDollars(board.config.americaModePriceCents)}`
+                          : ''}
+                      </p>
+                    </div>
+                  </div>
                 </div>
-              </div>
+              ) : (
+                <div className="flex items-center gap-3">
+                  <TeamCrest
+                    orgId={board.config.orgId}
+                    orgName={board.config.orgName}
+                    shortMark={board.config.orgShortMark}
+                    className="w-10 h-10 sm:w-12 sm:h-12 border border-hairline p-0.5"
+                  />
+                  <div className="min-w-0">
+                    <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-ink leading-none">
+                      {board.config.orgName} Super Bowl Squares
+                    </h1>
+                    <p className="text-xs text-ink-muted mt-1 truncate">
+                      {board.config.teamAName} vs. {board.config.teamBName} ·{' '}
+                      {board.config.potSplitPercent}/{100 - board.config.potSplitPercent} split
+                      {board.config.customPickEnabled
+                        ? ` · ${board.config.customPickLabel} ${formatDollars(board.config.americaModePriceCents)}`
+                        : ''}
+                    </p>
+                  </div>
+                </div>
+              )}
 
               <div className="grid grid-cols-4 gap-px bg-hairline rounded-xl overflow-hidden border border-hairline">
                 <div className="bg-surface px-2.5 py-2 sm:px-4 sm:py-2.5">
@@ -321,8 +391,23 @@ export function PublicBoardPage({
               className="scroll-mt-16 grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch"
             >
               {/* Venmo QR & Organizer Contacts */}
-              <div className="lg:col-span-5 rounded-xl bg-field-800 dark:bg-field-900 text-white border border-field-700/30 p-4 sm:p-5 flex flex-col justify-between gap-4">
-                <div>
+              <div className="lg:col-span-5 relative rounded-xl overflow-hidden bg-field-800 dark:bg-field-900 text-white border border-field-700/30 p-4 sm:p-5 flex flex-col justify-between gap-4">
+                {isHotshots && (
+                  <>
+                    <div
+                      aria-hidden="true"
+                      className="absolute top-0 inset-x-0 h-[3px] hotshots-sunset-rule"
+                    />
+                    <img
+                      src={HOTSHOTS_BRAND_ASSETS.desertLandscape}
+                      alt=""
+                      aria-hidden="true"
+                      referrerPolicy="no-referrer"
+                      className="absolute bottom-0 inset-x-0 w-full h-24 object-cover object-bottom opacity-20 pointer-events-none select-none"
+                    />
+                  </>
+                )}
+                <div className="relative z-10">
                   <h2
                     id="buy-heading"
                     className="font-display text-2xl font-bold tracking-tight text-white"
@@ -337,12 +422,13 @@ export function PublicBoardPage({
                     .
                   </p>
 
-                  <div className="mt-3.5 flex items-center gap-4 bg-field-900/70 dark:bg-field-950/75 rounded-xl p-3 border border-white/10">
+                  <div className="mt-3.5 flex items-center gap-4 bg-field-900/75 dark:bg-field-950/80 rounded-xl p-3 border border-white/10">
                     <div className="shrink-0 p-1 rounded-lg bg-white">
                       <VenmoQrCode
                         url={board.config.venmoUrl}
                         handle={board.config.venmoHandle}
                         size={104}
+                        fgColor={getOrgQrColor(board.config.orgId)}
                       />
                     </div>
                     <div className="min-w-0 flex-1 space-y-2">

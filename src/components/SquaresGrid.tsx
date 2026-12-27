@@ -8,6 +8,7 @@ import {
   formatSquareCoord,
   getShortName,
 } from '../lib/format.ts';
+import { isHotshotsOrg } from '../lib/orgTheme.ts';
 import { RefreshCw, Search, Star, Trophy, X } from 'lucide-react';
 
 interface SquaresGridProps {
@@ -196,6 +197,9 @@ export function SquaresGrid({
 
       {/* 10x10 Grid Container (Tight mobile fit with sticky Team B column; Full desktop fit) */}
       <div className="rounded-xl border border-hairline bg-surface overflow-hidden">
+        {isHotshotsOrg(config.orgId) && (
+          <div className="h-[3px] w-full hotshots-sunset-rule" aria-hidden="true" />
+        )}
         {/* Top Team A Banner */}
         <div className="bg-field-800 dark:bg-field-900 text-white px-3 py-1.5 sm:px-4 sm:py-2 flex items-center justify-between border-b border-field-950/30">
           <span className="font-display text-base sm:text-xl font-bold tracking-wide">
@@ -229,7 +233,7 @@ export function SquaresGrid({
                     }
                     className={`border-b border-r last:border-r-0 border-hairline py-1.5 sm:py-2 flex items-center justify-center font-mono text-xs sm:text-sm font-bold tabular-nums ${
                       isPreLockRevealed
-                        ? 'bg-gold-100 text-gold-600 dark:bg-[#342a10] dark:text-gold-300'
+                        ? 'bg-gold-100 text-gold-600 dark:bg-pick-surface-strong dark:text-gold-300'
                         : digit !== null
                           ? 'bg-field-100/80 text-field-900 dark:bg-field-900/70 dark:text-field-300'
                           : 'bg-field-100/50 text-ink-muted/70 dark:bg-surface-alt dark:text-ink-muted'
@@ -271,7 +275,7 @@ export function SquaresGrid({
                       }
                       className={`sticky left-0 z-10 border-b last:border-b-0 border-r border-hairline flex items-center justify-center font-mono text-xs sm:text-sm font-bold tabular-nums ${
                         isRowPreLockRevealed
-                          ? 'bg-gold-100 text-gold-600 dark:bg-[#342a10] dark:text-gold-300'
+                          ? 'bg-gold-100 text-gold-600 dark:bg-pick-surface-strong dark:text-gold-300'
                           : rowDigit !== null
                             ? 'bg-field-100/95 text-field-900 dark:bg-field-900/85 dark:text-field-300'
                             : 'bg-field-100/50 text-ink-muted/70 dark:bg-surface-alt dark:text-ink-muted'
@@ -300,7 +304,7 @@ export function SquaresGrid({
                           'bg-field-800 dark:bg-field-700 text-white hover:bg-field-700 dark:hover:bg-field-600';
                       } else if (isAmerica) {
                         cellClasses =
-                          'bg-gold-50 dark:bg-[#2a2310] text-ink hover:bg-gold-100/80 dark:hover:bg-[#382e14]';
+                          'bg-gold-50 dark:bg-pick-surface text-ink hover:bg-gold-100/80 dark:hover:bg-pick-surface-strong';
                       } else if (isTaken) {
                         cellClasses =
                           'bg-field-50 dark:bg-field-900/40 text-ink hover:bg-field-100/80 dark:hover:bg-field-900/65';
@@ -391,7 +395,7 @@ export function SquaresGrid({
           </span>
           {showCustomPickLegend && (
             <span className="inline-flex items-center gap-1">
-              <span className="w-2.5 h-2.5 rounded-xs bg-gold-100 dark:bg-[#352b11] border border-gold-500 inline-block" />
+              <span className="w-2.5 h-2.5 rounded-xs bg-gold-100 dark:bg-pick-surface-strong border border-gold-500 inline-block" />
               {config.customPickLabel}
             </span>
           )}
@@ -463,7 +467,7 @@ export function SquaresGrid({
               {selectedSquare.purchaseMode === 'america_mode' &&
                 config.colNumbers?.[selectedSquare.colIndex] !== null &&
                 config.rowNumbers?.[selectedSquare.rowIndex] !== null && (
-                  <div className="rounded-lg bg-gold-50 dark:bg-[#2a2310] border border-gold-500/40 p-2.5 text-xs text-ink flex items-center justify-between">
+                  <div className="rounded-lg bg-gold-50 dark:bg-pick-surface border border-gold-500/40 p-2.5 text-xs text-ink flex items-center justify-between">
                     <span className="text-ink-muted">Locked Score Ending</span>
                     <span className="font-mono font-bold text-gold-600 dark:text-gold-300 tabular-nums">
                       {config.teamAName} _{config.colNumbers?.[selectedSquare.colIndex]} ·{' '}

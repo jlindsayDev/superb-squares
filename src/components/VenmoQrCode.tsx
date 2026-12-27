@@ -5,9 +5,15 @@ interface VenmoQrCodeProps {
   url: string;
   handle: string;
   size?: number;
+  fgColor?: string;
 }
 
-export function VenmoQrCode({ url, handle, size = 168 }: VenmoQrCodeProps) {
+export function VenmoQrCode({
+  url,
+  handle,
+  size = 168,
+  fgColor = '#14452F',
+}: VenmoQrCodeProps) {
   const [dataUrl, setDataUrl] = useState<string | null>(null);
 
   useEffect(() => {
@@ -17,7 +23,7 @@ export function VenmoQrCode({ url, handle, size = 168 }: VenmoQrCodeProps) {
       margin: 2,
       errorCorrectionLevel: 'M',
       color: {
-        dark: '#14452F',
+        dark: fgColor,
         light: '#FFFFFF',
       },
     })
@@ -30,7 +36,7 @@ export function VenmoQrCode({ url, handle, size = 168 }: VenmoQrCodeProps) {
     return () => {
       active = false;
     };
-  }, [url, size]);
+  }, [url, size, fgColor]);
 
   if (!dataUrl) {
     return (

@@ -20,12 +20,18 @@
           } else {
             document.documentElement.classList.remove('dark');
           }
+          var host = (window.location.hostname || '').toLowerCase();
+          var params = new URLSearchParams(window.location.search || '');
+          var boardParam = (params.get('board') || '').toLowerCase();
+          if (boardParam === 'hotshots' || host.indexOf('hotshots.') === 0) {
+            document.documentElement.dataset.org = 'hotshots';
+          }
         } catch (e) {}
       })();
     </script>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=JetBrains+Mono:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+    <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=JetBrains+Mono:wght@400;500;600;700&family=Lato:wght@400;700;900&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
   </head>
   <body>
     <div id="root"></div>
