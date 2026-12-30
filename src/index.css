@@ -1,54 +1,6 @@
 @import "tailwindcss";
 @custom-variant dark (&:where(.dark, .dark *));
 
-:root {
-  color-scheme: light;
-  --theme-canvas: #f6f7f4;
-  --theme-surface: #ffffff;
-  --theme-surface-elevated: #f3f6f2;
-  --theme-ink: #141a17;
-  --theme-ink-muted: #526059;
-  --theme-hairline: #dfe4dc;
-  --theme-focus: #14452f;
-
-  --theme-font-display: "Barlow Condensed", system-ui, sans-serif;
-  --theme-font-sans: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
-
-  --brand-field-950: #0b261a;
-  --brand-field-900: #103524;
-  --brand-field-800: #14452f;
-  --brand-field-700: #1c5c3f;
-  --brand-field-600: #257350;
-  --brand-field-400: #4fb887;
-  --brand-field-300: #7dd3ab;
-  --brand-field-100: #e7f1ec;
-  --brand-field-50: #f3f8f5;
-
-  --brand-gold-600: #b3830e;
-  --brand-gold-500: #d4a017;
-  --brand-gold-400: #e8be3b;
-  --brand-gold-300: #f2d26d;
-  --brand-gold-100: #fbf3d9;
-  --brand-gold-50: #fdf9ec;
-
-  --brand-pick-surface: #fdf9ec;
-  --brand-pick-surface-strong: #fbf3d9;
-}
-
-.dark {
-  color-scheme: dark;
-  --theme-canvas: #0b120f;
-  --theme-surface: #121c17;
-  --theme-surface-elevated: #18261f;
-  --theme-ink: #eef2ee;
-  --theme-ink-muted: #9cb0a5;
-  --theme-hairline: #23342b;
-  --theme-focus: #e8be3b;
-
-  --brand-pick-surface: #2a2310;
-  --brand-pick-surface-strong: #362d13;
-}
-
 /* =========================================================================
    PALM SPRINGS HOTSHOTS OFFICIAL BRAND THEME
    Source: https://pshotshots.org/brand/
@@ -56,7 +8,7 @@
    Orange #FF8A00 · Coral #FF4D4D · Deep Plum #341B3D · Typeface: Lato
    ========================================================================= */
 
-[data-org="hotshots"] {
+:root {
   color-scheme: light;
   --theme-canvas: #fff2e1;
   --theme-surface: #fffbf5;
@@ -97,7 +49,7 @@
   --hotshots-plum: #341b3d;
 }
 
-[data-org="hotshots"].dark {
+.dark {
   color-scheme: dark;
   --theme-canvas: #1a0e24;
   --theme-surface: #251535;
@@ -180,7 +132,7 @@
     text-wrap: balance;
   }
 
-  [data-org="hotshots"] .font-display {
+  .font-display {
     font-weight: 900;
     letter-spacing: -0.025em;
   }

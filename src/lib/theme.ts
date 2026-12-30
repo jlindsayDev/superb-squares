@@ -2,7 +2,9 @@ import { useCallback, useEffect, useState } from 'react';
 
 export type ThemeMode = 'light' | 'dark';
 
-const STORAGE_KEY = 'bobcats-theme';
+const STORAGE_KEY = 'hotshots-theme';
+const LEGACY_STORAGE_KEY = 'bobcats-theme';
+const THEME_EVENT = 'hotshots-theme-change';
 
 function readInitialTheme(): ThemeMode {
   if (typeof document === 'undefined') return 'light';
@@ -10,7 +12,8 @@ function readInitialTheme(): ThemeMode {
     return 'dark';
   }
   try {
-    const stored = window.localStorage.getItem(STORAGE_KEY);
+    const stored =
+      window.localStorage.getItem(STORAGE_KEY) || window.localStorage.getItem(LEGACY_STORAGE_KEY);
     if (stored === 'dark' || stored === 'light') return stored;
   } catch {
     // ignore storage access issues
@@ -33,15 +36,15 @@ export function useTheme() {
     applyThemeClass(theme);
   }, [theme]);
 
-  // Keep synced with OS preference changes unless user explicitly chose a theme,
-  // and sync across multiple tabs or components via a custom event.
   useEffect(() => {
     if (typeof window === 'undefined') return;
 
     const mediaQuery = window.matchMedia('(prefers-color-scheme: dark)');
     const handleMediaChange = (e: MediaQueryListEvent) => {
       try {
-        const stored = window.localStorage.getItem(STORAGE_KEY);
+        const stored =
+          window.localStorage.getItem(STORAGE_KEY) ||
+          window.localStorage.getItem(LEGACY_STORAGE_KEY);
         if (stored === 'light' || stored === 'dark') return;
       } catch {
         // ignore
@@ -59,10 +62,10 @@ export function useTheme() {
     };
 
     mediaQuery.addEventListener('change', handleMediaChange);
-    window.addEventListener('bobcats-theme-change', handleThemeEvent);
+    window.addEventListener(THEME_EVENT, handleThemeEvent);
     return () => {
       mediaQuery.removeEventListener('change', handleMediaChange);
-      window.removeEventListener('bobcats-theme-change', handleThemeEvent);
+      window.removeEventListener(THEME_EVENT, handleThemeEvent);
     };
   }, []);
 
@@ -76,7 +79,7 @@ export function useTheme() {
         // ignore
       }
       if (typeof window !== 'undefined') {
-        window.dispatchEvent(new CustomEvent<ThemeMode>('bobcats-theme-change', { detail: next }));
+        window.dispatchEvent(new CustomEvent<ThemeMode>(THEME_EVENT, { detail: next }));
       }
       return next;
     });

@@ -1,49 +1,35 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import type { BoardConfig, QuarterResult, SquareCell } from '../shared/types.ts';
 import { countRevealedAxisNumbers } from '../shared/americaMode.ts';
-import { formatContactList } from '../shared/orgs.ts';
+import { formatOrganizerList } from '../shared/orgs.ts';
 import {
   formatDollars,
   formatScoreEndingLabel,
   formatSquareCoord,
   getShortName,
 } from '../lib/format.ts';
-import { isHotshotsOrg } from '../lib/orgTheme.ts';
-import { RefreshCw, Search, Star, Trophy, X } from 'lucide-react';
+import { Star, Trophy, X } from 'lucide-react';
 
 interface SquaresGridProps {
   config: BoardConfig;
   squares: SquareCell[];
   quarters: QuarterResult[];
-  searchQuery: string;
-  onSearchChange: (value: string) => void;
   highlightedSupporterId: number | null;
   highlightedSquareCoord: { rowIndex: number; colIndex: number } | null;
+  onHighlightSupporter: (supporterId: number) => void;
   onClearExternalHighlight: () => void;
-  onRefresh: () => void;
-  refreshing: boolean;
 }
 
 export function SquaresGrid({
   config,
   squares,
   quarters,
-  searchQuery,
-  onSearchChange,
   highlightedSupporterId,
   highlightedSquareCoord,
+  onHighlightSupporter,
   onClearExternalHighlight,
-  onRefresh,
-  refreshing,
 }: SquaresGridProps) {
-  const [openOnly, setOpenOnly] = useState(false);
   const [selectedSquare, setSelectedSquare] = useState<SquareCell | null>(null);
-
-  // Reset local filter & selected square when switching between boards
-  useEffect(() => {
-    setOpenOnly(false);
-    setSelectedSquare(null);
-  }, [config.orgId]);
 
   const gridRows = useMemo(() => {
     const rows: SquareCell[][] = Array.from({ length: 10 }, () => []);
@@ -55,34 +41,23 @@ export function SquaresGrid({
     return rows;
   }, [squares]);
 
-  const counts = useMemo(() => {
-    let taken = 0;
+  const americaCount = useMemo(() => {
     let america = 0;
     for (const sq of squares) {
-      if (sq.supporterId !== null) {
-        taken++;
-        if (sq.purchaseMode === 'america_mode') america++;
+      if (sq.supporterId !== null && sq.purchaseMode === 'america_mode') {
+        america++;
       }
     }
-    return {
-      open: squares.length - taken,
-      taken,
-      america,
-    };
+    return america;
   }, [squares]);
 
-  const showCustomPickLegend = config.customPickEnabled || counts.america > 0;
+  const showCustomPickLegend = config.customPickEnabled || americaCount > 0;
 
   const revealedColCount = countRevealedAxisNumbers(config.colNumbers);
   const revealedRowCount = countRevealedAxisNumbers(config.rowNumbers);
   const hasPartialReveal = !config.numbersLocked && (revealedColCount > 0 || revealedRowCount > 0);
 
-  const normalizedQuery = searchQuery.trim().toLowerCase();
-  const hasAnyFilter =
-    openOnly ||
-    normalizedQuery.length > 0 ||
-    highlightedSupporterId !== null ||
-    highlightedSquareCoord !== null;
+  const hasAnyFilter = highlightedSupporterId !== null || highlightedSquareCoord !== null;
 
   function matchesActiveCriteria(cell: SquareCell): boolean {
     if (highlightedSquareCoord) {
@@ -93,10 +68,6 @@ export function SquaresGrid({
     }
     if (highlightedSupporterId !== null) {
       return cell.supporterId === highlightedSupporterId;
-    }
-    if (openOnly && cell.supporterId !== null) return false;
-    if (normalizedQuery.length > 0) {
-      return (cell.supporterName ?? '').toLowerCase().includes(normalizedQuery);
     }
     return true;
   }
@@ -110,72 +81,14 @@ export function SquaresGrid({
   const matchCount = useMemo(() => {
     if (!hasAnyFilter) return squares.length;
     return squares.filter((sq) => matchesActiveCriteria(sq)).length;
-  }, [squares, openOnly, normalizedQuery, highlightedSupporterId, highlightedSquareCoord]);
+  }, [squares, highlightedSupporterId, highlightedSquareCoord]);
 
-  const contactsDisplay = formatContactList(config.contactPrimary, config.contactSecondary);
+  const contactsDisplay = formatOrganizerList(config.organizers);
 
   return (
     <section id="grid" aria-label="10 by 10 Squares Board" className="scroll-mt-16">
-      {/* Compact Single-Row Toolbar */}
-      <div className="flex items-center gap-2 mb-2">
-        <div className="relative flex-1 min-w-0">
-          <Search
-            className="w-4 h-4 text-ink-muted absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
-            aria-hidden="true"
-          />
-          <input
-            type="text"
-            value={searchQuery}
-            onChange={(e) => {
-              onClearExternalHighlight();
-              onSearchChange(e.target.value);
-            }}
-            placeholder="Find supporter name…"
-            aria-label="Find supporter on the grid"
-            className="w-full h-10 pl-9 pr-8 rounded-lg border border-hairline bg-surface text-base sm:text-sm text-ink placeholder:text-ink-muted/70 focus:border-field-800 dark:focus:border-gold-400 focus:outline-none"
-          />
-          {searchQuery && (
-            <button
-              type="button"
-              onClick={() => onSearchChange('')}
-              aria-label="Clear search"
-              className="absolute right-1.5 top-1/2 -translate-y-1/2 min-h-[36px] min-w-[36px] flex items-center justify-center text-ink-muted hover:text-ink cursor-pointer"
-            >
-              <X className="w-4 h-4" />
-            </button>
-          )}
-        </div>
-
-        <button
-          type="button"
-          onClick={() => {
-            onClearExternalHighlight();
-            setOpenOnly((prev) => !prev);
-          }}
-          aria-pressed={openOnly}
-          className={`h-10 px-3 rounded-lg border text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-            openOnly && highlightedSupporterId === null && highlightedSquareCoord === null
-              ? 'bg-field-800 dark:bg-field-700 border-field-800 dark:border-field-700 text-white'
-              : 'bg-surface border-hairline text-ink hover:bg-field-50 dark:hover:bg-field-900/40'
-          }`}
-        >
-          Open ({counts.open})
-        </button>
-
-        <button
-          type="button"
-          onClick={onRefresh}
-          disabled={refreshing}
-          aria-label="Refresh board"
-          title="Refresh board"
-          className="h-10 w-10 rounded-lg border border-hairline bg-surface text-ink hover:bg-field-50 dark:hover:bg-field-900/40 transition-colors inline-flex items-center justify-center shrink-0 cursor-pointer"
-        >
-          <RefreshCw className={`w-4 h-4 ${refreshing ? 'animate-spin' : ''}`} aria-hidden="true" />
-        </button>
-      </div>
-
-      {/* Active Spotlight Banner */}
-      {(highlightedSupporterId !== null || highlightedSquareCoord !== null || normalizedQuery.length > 0) && (
+      {/* Active Spotlight Banner (only shown when a supporter row or quarter winner is tapped) */}
+      {hasAnyFilter && (
         <div className="mb-2 flex items-center justify-between gap-2 px-3 py-1.5 rounded-lg bg-field-50 dark:bg-field-900/40 border border-field-800/20 dark:border-field-600/40 text-xs">
           <span className="text-field-900 dark:text-field-300 font-medium">
             Showing <strong className="font-mono tabular-nums">{matchCount}</strong> square
@@ -183,11 +96,7 @@ export function SquaresGrid({
           </span>
           <button
             type="button"
-            onClick={() => {
-              onClearExternalHighlight();
-              onSearchChange('');
-              setOpenOnly(false);
-            }}
+            onClick={onClearExternalHighlight}
             className="text-field-800 dark:text-gold-400 font-semibold hover:underline whitespace-nowrap shrink-0 cursor-pointer"
           >
             Clear
@@ -197,9 +106,7 @@ export function SquaresGrid({
 
       {/* 10x10 Grid Container (Tight mobile fit with sticky Team B column; Full desktop fit) */}
       <div className="rounded-xl border border-hairline bg-surface overflow-hidden">
-        {isHotshotsOrg(config.orgId) && (
-          <div className="h-[3px] w-full hotshots-sunset-rule" aria-hidden="true" />
-        )}
+        <div className="h-[3px] w-full hotshots-sunset-rule" aria-hidden="true" />
         {/* Top Team A Banner */}
         <div className="bg-field-800 dark:bg-field-900 text-white px-3 py-1.5 sm:px-4 sm:py-2 flex items-center justify-between border-b border-field-950/30">
           <span className="font-display text-base sm:text-xl font-bold tracking-wide">
@@ -517,8 +424,8 @@ export function SquaresGrid({
                 <button
                   type="button"
                   onClick={() => {
-                    if (selectedSquare.supporterName) {
-                      onSearchChange(selectedSquare.supporterName);
+                    if (selectedSquare.supporterId !== null) {
+                      onHighlightSupporter(selectedSquare.supporterId);
                     }
                     setSelectedSquare(null);
                   }}

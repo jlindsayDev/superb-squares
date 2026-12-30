@@ -16,15 +16,13 @@ import {
 import {
   cryptoShuffle,
   db,
-  findOrganizationBySubdomain,
   getAdminOverview,
   getBoardConfig,
   getPublicBoard,
   hashToken,
-  listOrganizations,
   resetBoardData,
 } from './server/db.ts';
-import type { OrganizationSummary, PurchaseMode, QuarterKey } from './src/shared/types.ts';
+import type { PurchaseMode, QuarterKey } from './src/shared/types.ts';
 import {
   fillRemainingAxisNumbers,
   isValidDigit,
@@ -34,11 +32,8 @@ import {
 import {
   DEFAULT_CUSTOM_PICK_LABEL,
   DEFAULT_ORG_SLUG,
-  LEGACY_BOBCATS_SESSION_COOKIE,
-  extractSubdomainSlug,
   getSessionCookieName,
-  isPreviewOrLocalHost,
-  normalizeOrgSlug,
+  sanitizeOrganizersList,
 } from './src/shared/orgs.ts';
 import { injectShareMetaTags } from './src/shared/seoMeta.ts';
 
@@ -79,17 +74,14 @@ function resolveHost(): string {
 const PORT = resolvePort();
 const HOST = resolveHost();
 
+const ORG_ID = DEFAULT_ORG_SLUG;
+
 interface PendingChallenge {
   orgId: string;
   challenge: string;
   label?: string;
   inviteTokenHash?: string;
   expiresAt: number;
-}
-
-interface ResolvedTenantContext {
-  org: OrganizationSummary;
-  isPreviewHost: boolean;
 }
 
 const pendingChallenges = new Map<string, PendingChallenge>();
@@ -113,45 +105,6 @@ function getExpectedHost(req: express.Request): string {
     ? forwardedHost[0]
     : forwardedHost || req.headers.host || 'localhost:3000';
   return rawHost.split(',')[0].trim();
-}
-
-/**
- * Resolves the active organization for this request.
- * Security rule: On real tenant subdomains (e.g. hotshots.example.com), the subdomain
- * is authoritative and query/header overrides are ignored to prevent cross-tenant tampering.
- * On non-tenant preview/dev hosts (localhost, *.run.app, *.workers.dev), ?board= / X-Board-Slug
- * allows testing multiple boards cleanly.
- */
-function resolveTenant(req: express.Request): ResolvedTenantContext | null {
-  const rawHost = getExpectedHost(req);
-  const subSlug = extractSubdomainSlug(rawHost);
-
-  if (subSlug) {
-    const matched = findOrganizationBySubdomain(subSlug);
-    if (!matched) {
-      return null;
-    }
-    return { org: matched, isPreviewHost: false };
-  }
-
-  const previewHost = isPreviewOrLocalHost(rawHost);
-  if (previewHost) {
-    const headerSlug =
-      typeof req.headers['x-board-slug'] === 'string' ? req.headers['x-board-slug'] : null;
-    const querySlug = typeof req.query.board === 'string' ? req.query.board : null;
-    const requested = normalizeOrgSlug(querySlug || headerSlug);
-    if (requested) {
-      const matched = findOrganizationBySubdomain(requested);
-      if (matched) {
-        return { org: matched, isPreviewHost: true };
-      }
-    }
-  }
-
-  const fallback =
-    findOrganizationBySubdomain(DEFAULT_ORG_SLUG) ?? listOrganizations()[0] ?? null;
-  if (!fallback) return null;
-  return { org: fallback, isPreviewHost: previewHost };
 }
 
 function getWebAuthnOriginAndRpId(req: express.Request): { rpID: string; expectedOrigin: string } {
@@ -213,15 +166,10 @@ function setAdminSessionCookie(res: express.Response, orgId: string, rawToken: s
 
 function clearAdminSessionCookie(res: express.Response, orgId: string): void {
   const cookieName = getSessionCookieName(orgId);
-  const headers = [
-    `${cookieName}=; Path=/; HttpOnly; Secure; SameSite=None; Partitioned; Max-Age=0`,
-  ];
-  if (orgId === DEFAULT_ORG_SLUG) {
-    headers.push(
-      `${LEGACY_BOBCATS_SESSION_COOKIE}=; Path=/; HttpOnly; Secure; SameSite=None; Partitioned; Max-Age=0`
-    );
-  }
-  res.setHeader('Set-Cookie', headers);
+  res.setHeader(
+    'Set-Cookie',
+    `${cookieName}=; Path=/; HttpOnly; Secure; SameSite=None; Partitioned; Max-Age=0`
+  );
 }
 
 function passesCsrfCheck(req: express.Request): boolean {
@@ -262,9 +210,6 @@ function getSessionFromRequest(req: express.Request, orgId: string): Authenticat
   const cookies = parseCookies(req.headers.cookie);
   const cookieName = getSessionCookieName(orgId);
   let rawToken = cookies[cookieName] || '';
-  if (!rawToken && orgId === DEFAULT_ORG_SLUG) {
-    rawToken = cookies[LEGACY_BOBCATS_SESSION_COOKIE] || '';
-  }
   let viaCookie = rawToken.length >= 32;
 
   if (!viaCookie) {
@@ -300,31 +245,12 @@ function getSessionFromRequest(req: express.Request, orgId: string): Authenticat
   };
 }
 
-function requireTenant(
-  req: express.Request,
-  res: express.Response,
-  next: express.NextFunction
-): void {
-  const tenant = resolveTenant(req);
-  if (!tenant) {
-    res.status(404).json({ error: 'Unknown fundraiser board for this subdomain.' });
-    return;
-  }
-  res.locals.tenant = tenant;
-  next();
-}
-
 function requireAdmin(
   req: express.Request,
   res: express.Response,
   next: express.NextFunction
 ): void {
-  const tenant = res.locals.tenant as ResolvedTenantContext | undefined;
-  if (!tenant) {
-    res.status(404).json({ error: 'Unknown fundraiser board.' });
-    return;
-  }
-  const session = getSessionFromRequest(req, tenant.org.id);
+  const session = getSessionFromRequest(req, ORG_ID);
   if (!session) {
     res.status(401).json({ error: 'Organizer passkey authentication required.' });
     return;
@@ -370,10 +296,9 @@ async function startServer(): Promise<void> {
     res.json({ ok: true });
   });
 
-  app.get('/api/board', requireTenant, (_req, res) => {
+  app.get('/api/board', (_req, res) => {
     try {
-      const tenant = res.locals.tenant as ResolvedTenantContext;
-      res.json(getPublicBoard(tenant.org.id, tenant.isPreviewHost));
+      res.json(getPublicBoard(ORG_ID));
     } catch (err) {
       console.error('GET /api/board error:', err);
       res.status(500).json({ error: 'Failed to load board data.' });
@@ -381,18 +306,17 @@ async function startServer(): Promise<void> {
   });
 
   // =========================================================================
-  // WEBAUTHN PASSKEY AUTHENTICATION REST API (SCOPED PER ORGANIZATION)
+  // WEBAUTHN PASSKEY AUTHENTICATION REST API
   // =========================================================================
 
-  app.get('/api/auth/status', requireTenant, (req, res) => {
-    const tenant = res.locals.tenant as ResolvedTenantContext;
-    const config = getBoardConfig(tenant.org.id);
+  app.get('/api/auth/status', (req, res) => {
+    const config = getBoardConfig(ORG_ID);
     const passkeyCount = (
       db
         .prepare('SELECT COUNT(*) as cnt FROM admin_passkeys WHERE org_id = ?')
-        .get(tenant.org.id) as { cnt: number }
+        .get(ORG_ID) as { cnt: number }
     ).cnt;
-    const session = getSessionFromRequest(req, tenant.org.id);
+    const session = getSessionFromRequest(req, ORG_ID);
     res.json({
       orgId: config.orgId,
       orgName: config.orgName,
@@ -401,13 +325,11 @@ async function startServer(): Promise<void> {
       hasPasskeys: passkeyCount > 0,
       authenticated: session !== null,
       passkeyLabel: session?.passkeyLabel ?? null,
-      ...(tenant.isPreviewHost ? { previewBoards: listOrganizations() } : {}),
     });
   });
 
-  app.post('/api/auth/passkey/invite-status', requireTenant, (req, res) => {
-    const tenant = res.locals.tenant as ResolvedTenantContext;
-    const config = getBoardConfig(tenant.org.id);
+  app.post('/api/auth/passkey/invite-status', (req, res) => {
+    const config = getBoardConfig(ORG_ID);
     const inviteToken =
       typeof req.body?.inviteToken === 'string' ? req.body.inviteToken.trim() : '';
     if (!inviteToken || inviteToken.length < 32) {
@@ -430,7 +352,7 @@ async function startServer(): Promise<void> {
         FROM passkey_invites
         WHERE token_hash = ? AND org_id = ?
       `)
-      .get(tokenHash, tenant.org.id) as
+      .get(tokenHash, ORG_ID) as
       | { label: string; used_at: string | null; expires_at: string }
       | undefined;
 
@@ -465,7 +387,7 @@ async function startServer(): Promise<void> {
         FROM passkey_invites
         WHERE token_hash = ? AND org_id = ? AND used_at IS NULL AND expires_at > datetime('now')
       `)
-      .get(tokenHash, tenant.org.id) as { label: string } | undefined;
+      .get(tokenHash, ORG_ID) as { label: string } | undefined;
 
     if (!activeInvite) {
       res.status(410).json({
@@ -490,11 +412,10 @@ async function startServer(): Promise<void> {
     });
   });
 
-  app.post('/api/auth/passkey/register-options', requireTenant, async (req, res) => {
+  app.post('/api/auth/passkey/register-options', async (req, res) => {
     try {
       cleanupExpiredChallenges();
-      const tenant = res.locals.tenant as ResolvedTenantContext;
-      const orgId = tenant.org.id;
+      const orgId = ORG_ID;
       const config = getBoardConfig(orgId);
 
       const existingPasskeys = db
@@ -577,11 +498,10 @@ async function startServer(): Promise<void> {
     }
   });
 
-  app.post('/api/auth/passkey/register-verify', requireTenant, async (req, res) => {
+  app.post('/api/auth/passkey/register-verify', async (req, res) => {
     try {
       cleanupExpiredChallenges();
-      const tenant = res.locals.tenant as ResolvedTenantContext;
-      const orgId = tenant.org.id;
+      const orgId = ORG_ID;
 
       const challengeId = typeof req.body?.challengeId === 'string' ? req.body.challengeId : '';
       const response = req.body?.response as RegistrationResponseJSON | undefined;
@@ -695,11 +615,10 @@ async function startServer(): Promise<void> {
     }
   });
 
-  app.post('/api/auth/passkey/login-options', requireTenant, async (req, res) => {
+  app.post('/api/auth/passkey/login-options', async (req, res) => {
     try {
       cleanupExpiredChallenges();
-      const tenant = res.locals.tenant as ResolvedTenantContext;
-      const orgId = tenant.org.id;
+      const orgId = ORG_ID;
 
       const passkeys = db
         .prepare('SELECT id, transports_json FROM admin_passkeys WHERE org_id = ?')
@@ -734,11 +653,10 @@ async function startServer(): Promise<void> {
     }
   });
 
-  app.post('/api/auth/passkey/login-verify', requireTenant, async (req, res) => {
+  app.post('/api/auth/passkey/login-verify', async (req, res) => {
     try {
       cleanupExpiredChallenges();
-      const tenant = res.locals.tenant as ResolvedTenantContext;
-      const orgId = tenant.org.id;
+      const orgId = ORG_ID;
 
       const challengeId = typeof req.body?.challengeId === 'string' ? req.body.challengeId : '';
       const response = req.body?.response as AuthenticationResponseJSON | undefined;
@@ -807,9 +725,8 @@ async function startServer(): Promise<void> {
     }
   });
 
-  app.post('/api/auth/logout', requireTenant, (req, res) => {
-    const tenant = res.locals.tenant as ResolvedTenantContext;
-    const orgId = tenant.org.id;
+  app.post('/api/auth/logout', (req, res) => {
+    const orgId = ORG_ID;
     const session = getSessionFromRequest(req, orgId);
     if (session?.viaCookie && !passesCsrfCheck(req)) {
       res.status(403).json({ error: 'Cross-site request blocked.' });
@@ -826,22 +743,20 @@ async function startServer(): Promise<void> {
   });
 
   // =========================================================================
-  // PROTECTED ORGANIZER ADMIN REST API (SCOPED PER ORGANIZATION)
+  // PROTECTED ORGANIZER ADMIN REST API
   // =========================================================================
 
-  app.get('/api/admin/overview', requireTenant, requireAdmin, (_req, res) => {
+  app.get('/api/admin/overview', requireAdmin, (_req, res) => {
     try {
-      const tenant = res.locals.tenant as ResolvedTenantContext;
-      res.json(getAdminOverview(tenant.org.id, tenant.isPreviewHost));
+      res.json(getAdminOverview(ORG_ID));
     } catch (err) {
       console.error('GET /api/admin/overview error:', err);
       res.status(500).json({ error: 'Failed to load admin dashboard.' });
     }
   });
 
-  app.post('/api/admin/purchases', requireTenant, requireAdmin, (req, res) => {
-    const tenant = res.locals.tenant as ResolvedTenantContext;
-    const orgId = tenant.org.id;
+  app.post('/api/admin/purchases', requireAdmin, (req, res) => {
+    const orgId = ORG_ID;
     try {
       const body = req.body ?? {};
       const purchaseMode: PurchaseMode =
@@ -1112,7 +1027,7 @@ async function startServer(): Promise<void> {
       const result = executePurchase();
       res.status(201).json({
         ...result,
-        overview: getAdminOverview(orgId, tenant.isPreviewHost),
+        overview: getAdminOverview(orgId),
       });
     } catch (err) {
       if (err instanceof Error) {
@@ -1159,10 +1074,8 @@ async function startServer(): Promise<void> {
     }
   });
 
-  // Shared game quarter scores — updates apply across all organizations sharing this database
-  app.put('/api/admin/scores', requireTenant, requireAdmin, (req, res) => {
+  app.put('/api/admin/scores', requireAdmin, (req, res) => {
     try {
-      const tenant = res.locals.tenant as ResolvedTenantContext;
       const scoresInput = Array.isArray(req.body?.quarters) ? req.body.quarters : null;
       if (!scoresInput) {
         res.status(400).json({ error: 'Expected quarters array in request body.' });
@@ -1203,7 +1116,7 @@ async function startServer(): Promise<void> {
       });
 
       saveScores();
-      res.json({ overview: getAdminOverview(tenant.org.id, tenant.isPreviewHost) });
+      res.json({ overview: getAdminOverview(ORG_ID) });
     } catch (err) {
       if (err instanceof Error && (err.message === 'INVALID_QUARTER' || err.message === 'INVALID_SCORE')) {
         res.status(400).json({ error: 'Scores must be valid non-negative whole numbers.' });
@@ -1214,10 +1127,9 @@ async function startServer(): Promise<void> {
     }
   });
 
-  app.post('/api/admin/numbers/randomize', requireTenant, requireAdmin, (_req, res) => {
+  app.post('/api/admin/numbers/randomize', requireAdmin, (_req, res) => {
     try {
-      const tenant = res.locals.tenant as ResolvedTenantContext;
-      const orgId = tenant.org.id;
+      const orgId = ORG_ID;
       const config = getBoardConfig(orgId);
       if (config.numbersLocked) {
         res.status(409).json({ error: 'Axis numbers are already drawn and locked for this board.' });
@@ -1233,17 +1145,16 @@ async function startServer(): Promise<void> {
         WHERE id = ?
       `).run(JSON.stringify(colNumbers), JSON.stringify(rowNumbers), orgId);
 
-      res.json({ overview: getAdminOverview(orgId, tenant.isPreviewHost) });
+      res.json({ overview: getAdminOverview(orgId) });
     } catch (err) {
       console.error('POST /api/admin/numbers/randomize error:', err);
       res.status(500).json({ error: 'Failed to randomize and lock axis numbers.' });
     }
   });
 
-  app.put('/api/admin/settings', requireTenant, requireAdmin, (req, res) => {
+  app.put('/api/admin/settings', requireAdmin, (req, res) => {
     try {
-      const tenant = res.locals.tenant as ResolvedTenantContext;
-      const orgId = tenant.org.id;
+      const orgId = ORG_ID;
       const existing = getBoardConfig(orgId);
       const b = req.body ?? {};
 
@@ -1282,10 +1193,9 @@ async function startServer(): Promise<void> {
           : existing.fixedPrizePoolCents;
       const venmoHandle = typeof b.venmoHandle === 'string' ? b.venmoHandle.trim().slice(0, 50) : '';
       const venmoUrl = typeof b.venmoUrl === 'string' ? b.venmoUrl.trim().slice(0, 200) : '';
-      const contactPrimary =
-        typeof b.contactPrimary === 'string' ? b.contactPrimary.trim().slice(0, 60) : '';
-      const contactSecondary =
-        typeof b.contactSecondary === 'string' ? b.contactSecondary.trim().slice(0, 60) : '';
+      const organizers = Array.isArray(b.organizers)
+        ? sanitizeOrganizersList(b.organizers)
+        : existing.organizers;
       const q1Pct = Math.round(Number(b.q1Pct));
       const q2Pct = Math.round(Number(b.q2Pct));
       const q3Pct = Math.round(Number(b.q3Pct));
@@ -1325,6 +1235,10 @@ async function startServer(): Promise<void> {
         res.status(400).json({ error: 'Provide a valid Venmo handle and https:// Venmo link.' });
         return;
       }
+      if (organizers.length === 0) {
+        res.status(400).json({ error: 'Add at least one organizer name.' });
+        return;
+      }
       if (
         [q1Pct, q2Pct, q3Pct, q4Pct].some((v) => !Number.isFinite(v) || v < 0 || v > 100) ||
         q1Pct + q2Pct + q3Pct + q4Pct !== 100
@@ -1355,6 +1269,7 @@ async function startServer(): Promise<void> {
             fixed_prize_pool_cents = ?,
             venmo_handle = ?,
             venmo_url = ?,
+            organizers_json = ?,
             contact_primary = ?,
             contact_secondary = ?,
             q1_pct = ?,
@@ -1376,8 +1291,9 @@ async function startServer(): Promise<void> {
           fixedPrizePoolCents,
           venmoHandle,
           venmoUrl,
-          contactPrimary || existing.contactPrimary,
-          contactSecondary,
+          JSON.stringify(organizers),
+          organizers[0] ?? '',
+          organizers[1] ?? '',
           q1Pct,
           q2Pct,
           q3Pct,
@@ -1387,21 +1303,20 @@ async function startServer(): Promise<void> {
       });
 
       saveSettings();
-      res.json({ overview: getAdminOverview(orgId, tenant.isPreviewHost) });
+      res.json({ overview: getAdminOverview(orgId) });
     } catch (err) {
       console.error('PUT /api/admin/settings error:', err);
       res.status(500).json({ error: 'Failed to save fundraiser settings.' });
     }
   });
 
-  app.post('/api/admin/passkeys/invites', requireTenant, requireAdmin, (req, res) => {
+  app.post('/api/admin/passkeys/invites', requireAdmin, (req, res) => {
     try {
-      const tenant = res.locals.tenant as ResolvedTenantContext;
-      const orgId = tenant.org.id;
+      const orgId = ORG_ID;
 
       const rawLabel = typeof req.body?.label === 'string' ? req.body.label.trim() : '';
       if (!rawLabel) {
-        res.status(400).json({ error: 'Enter a name for the passkey (for example, "Doug Smith").' });
+        res.status(400).json({ error: 'Enter a name for the passkey (for example, "Mikey").' });
         return;
       }
       const label = rawLabel.slice(0, 60);
@@ -1416,14 +1331,13 @@ async function startServer(): Promise<void> {
       `).run(inviteId, orgId, tokenHash, label, `+${INVITE_TTL_DAYS} days`);
 
       const { expectedOrigin } = getWebAuthnOriginAndRpId(req);
-      const boardQuery = tenant.isPreviewHost ? `&board=${encodeURIComponent(orgId)}` : '';
-      const inviteUrl = `${expectedOrigin}/admin?invite=${rawInviteToken}${boardQuery}`;
+      const inviteUrl = `${expectedOrigin}/admin?invite=${rawInviteToken}`;
 
       res.status(201).json({
         inviteId,
         label,
         inviteUrl,
-        overview: getAdminOverview(orgId, tenant.isPreviewHost),
+        overview: getAdminOverview(orgId),
       });
     } catch (err) {
       console.error('POST /api/admin/passkeys/invites error:', err);
@@ -1431,10 +1345,9 @@ async function startServer(): Promise<void> {
     }
   });
 
-  app.delete('/api/admin/passkeys/invites/:id', requireTenant, requireAdmin, (req, res) => {
+  app.delete('/api/admin/passkeys/invites/:id', requireAdmin, (req, res) => {
     try {
-      const tenant = res.locals.tenant as ResolvedTenantContext;
-      const orgId = tenant.org.id;
+      const orgId = ORG_ID;
       const targetId = req.params.id;
       const result = db
         .prepare('DELETE FROM passkey_invites WHERE id = ? AND org_id = ?')
@@ -1443,17 +1356,16 @@ async function startServer(): Promise<void> {
         res.status(404).json({ error: 'Invite link not found.' });
         return;
       }
-      res.json({ overview: getAdminOverview(orgId, tenant.isPreviewHost) });
+      res.json({ overview: getAdminOverview(orgId) });
     } catch (err) {
       console.error('DELETE /api/admin/passkeys/invites error:', err);
       res.status(500).json({ error: 'Failed to revoke invite link.' });
     }
   });
 
-  app.delete('/api/admin/passkeys/:id', requireTenant, requireAdmin, (req, res) => {
+  app.delete('/api/admin/passkeys/:id', requireAdmin, (req, res) => {
     try {
-      const tenant = res.locals.tenant as ResolvedTenantContext;
-      const orgId = tenant.org.id;
+      const orgId = ORG_ID;
       const targetId = req.params.id;
       const total = (
         db.prepare('SELECT COUNT(*) as cnt FROM admin_passkeys WHERE org_id = ?').get(orgId) as {
@@ -1471,18 +1383,17 @@ async function startServer(): Promise<void> {
         res.status(404).json({ error: 'Passkey not found.' });
         return;
       }
-      res.json({ overview: getAdminOverview(orgId, tenant.isPreviewHost) });
+      res.json({ overview: getAdminOverview(orgId) });
     } catch (err) {
       console.error('DELETE /api/admin/passkeys error:', err);
       res.status(500).json({ error: 'Failed to remove passkey.' });
     }
   });
 
-  app.post('/api/admin/board/reset', requireTenant, requireAdmin, (_req, res) => {
+  app.post('/api/admin/board/reset', requireAdmin, (_req, res) => {
     try {
-      const tenant = res.locals.tenant as ResolvedTenantContext;
-      resetBoardData(tenant.org.id);
-      res.json({ overview: getAdminOverview(tenant.org.id, tenant.isPreviewHost) });
+      resetBoardData(ORG_ID);
+      res.json({ overview: getAdminOverview(ORG_ID) });
     } catch (err) {
       console.error('POST /api/admin/board/reset error:', err);
       res.status(500).json({ error: 'Failed to reset board data.' });
@@ -1572,7 +1483,7 @@ async function startServer(): Promise<void> {
       process.exit(1);
     });
 
-    const getRequestOrigin = (req: express.Request): { origin: string; hostname: string } => {
+    const getRequestOrigin = (req: express.Request): string => {
       const forwardedProto = (req.headers['x-forwarded-proto'] as string | undefined)
         ?.split(',')[0]
         ?.trim();
@@ -1581,8 +1492,7 @@ async function startServer(): Promise<void> {
         ((req.headers['x-forwarded-host'] as string | undefined)?.split(',')[0]?.trim() ||
           req.get('host') ||
           `localhost:${PORT}`);
-      const hostname = rawHost.split(':')[0].toLowerCase();
-      return { origin: `${proto}://${rawHost}`, hostname };
+      return `${proto}://${rawHost}`;
     };
 
     app.get(['/', '/admin'], (req, res, next) => {
@@ -1594,14 +1504,11 @@ async function startServer(): Promise<void> {
         .then(async (vite) => {
           const templatePath = path.resolve(__dirname, 'index.html');
           const rawTemplate = fs.readFileSync(templatePath, 'utf-8');
-          const { origin, hostname } = getRequestOrigin(req);
-          const boardParam = typeof req.query.board === 'string' ? req.query.board : null;
+          const origin = getRequestOrigin(req);
           const transformed = await vite.transformIndexHtml(req.originalUrl, rawTemplate);
           const withMeta = injectShareMetaTags(transformed, {
             origin,
             pathname: req.path,
-            hostname,
-            boardParam,
           });
           res.status(200).setHeader('Content-Type', 'text/html; charset=utf-8').send(withMeta);
         })
@@ -1628,13 +1535,9 @@ async function startServer(): Promise<void> {
         ((req.headers['x-forwarded-host'] as string | undefined)?.split(',')[0]?.trim() ||
           req.get('host') ||
           `localhost:${PORT}`);
-      const hostname = rawHost.split(':')[0].toLowerCase();
-      const boardParam = typeof req.query.board === 'string' ? req.query.board : null;
       const html = injectShareMetaTags(distIndexHtml, {
         origin: `${proto}://${rawHost}`,
         pathname: req.path,
-        hostname,
-        boardParam,
       });
       res.status(200).setHeader('Content-Type', 'text/html; charset=utf-8').send(html);
     });

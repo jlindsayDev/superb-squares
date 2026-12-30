@@ -11,7 +11,6 @@ import type {
   AdminOverviewResponse,
   BoardConfig,
   BoardStats,
-  OrganizationSummary,
   PasskeyRecord,
   PublicBoardResponse,
   PurchaseMode,
@@ -33,11 +32,9 @@ import {
   DEFAULT_CUSTOM_PICK_LABEL,
   DEFAULT_ORG_SEEDS,
   DEFAULT_ORG_SLUG,
-  LEGACY_BOBCATS_SESSION_COOKIE,
-  extractSubdomainSlug,
   getSessionCookieName,
-  isPreviewOrLocalHost,
-  normalizeOrgSlug,
+  parseOrganizersList,
+  sanitizeOrganizersList,
 } from './src/shared/orgs.ts';
 import { injectShareMetaTags } from './src/shared/seoMeta.ts';
 
@@ -73,10 +70,7 @@ export interface Env {
   superbowl: D1Database;
 }
 
-interface ResolvedTenantContext {
-  org: OrganizationSummary;
-  isPreviewHost: boolean;
-}
+const ORG_ID = DEFAULT_ORG_SLUG;
 
 const QUARTER_LABELS: Record<QuarterKey, string> = {
   Q1: '1st Quarter',
@@ -124,15 +118,7 @@ function buildSessionCookieHeader(request: Request, orgId: string, rawToken: str
 function buildClearSessionCookieHeaders(request: Request, orgId: string): string[] {
   const cookieName = getSessionCookieName(orgId);
   const secureAttr = isHttpsRequest(request) ? '; Secure' : '';
-  const headers = [
-    `${cookieName}=; Path=/; HttpOnly${secureAttr}; SameSite=Lax; Max-Age=0`,
-  ];
-  if (orgId === DEFAULT_ORG_SLUG) {
-    headers.push(
-      `${LEGACY_BOBCATS_SESSION_COOKIE}=; Path=/; HttpOnly${secureAttr}; SameSite=Lax; Max-Age=0`
-    );
-  }
-  return headers;
+  return [`${cookieName}=; Path=/; HttpOnly${secureAttr}; SameSite=Lax; Max-Age=0`];
 }
 
 function parseCookies(cookieHeader: string | null): Record<string, string> {
@@ -239,13 +225,6 @@ function isSafeHttpsUrl(raw: string): boolean {
   }
 }
 
-function getRequestHost(request: Request): string {
-  const forwarded = request.headers.get('x-forwarded-host');
-  if (forwarded) return forwarded.split(',')[0].trim();
-  const hostHeader = request.headers.get('host');
-  if (hostHeader) return hostHeader.split(',')[0].trim();
-  return new URL(request.url).host;
-}
 
 function getWebAuthnOriginAndRpId(request: Request): { rpID: string; expectedOrigin: string } {
   const url = new URL(request.url);
@@ -309,10 +288,11 @@ async function ensureDatabaseReady(db: D1Database): Promise<void> {
         numbers_locked INTEGER NOT NULL DEFAULT 0,
         col_numbers_json TEXT,
         row_numbers_json TEXT,
-        venmo_handle TEXT NOT NULL DEFAULT '@TeamFundraiser',
-        venmo_url TEXT NOT NULL DEFAULT 'https://venmo.com/',
-        contact_primary TEXT NOT NULL DEFAULT 'Organizer',
-        contact_secondary TEXT NOT NULL DEFAULT '',
+        venmo_handle TEXT NOT NULL DEFAULT '@HotShotsSoftball',
+        venmo_url TEXT NOT NULL DEFAULT 'https://venmo.com/u/HotShotsSoftball',
+        organizers_json TEXT,
+        contact_primary TEXT NOT NULL DEFAULT 'Mikey',
+        contact_secondary TEXT NOT NULL DEFAULT 'Ivory',
         q1_pct INTEGER NOT NULL DEFAULT 15,
         q2_pct INTEGER NOT NULL DEFAULT 25,
         q3_pct INTEGER NOT NULL DEFAULT 20,
@@ -501,7 +481,23 @@ async function ensureDatabaseReady(db: D1Database): Promise<void> {
     ]);
   }
 
-  // Ensure indexes, game_state, default orgs, quarter_scores, and 100 squares per org
+  if (!(await d1ColumnExists(db, 'organizations', 'organizers_json'))) {
+    await db.prepare('ALTER TABLE organizations ADD COLUMN organizers_json TEXT').run();
+    const existingOrgs = await db
+      .prepare('SELECT id, contact_primary, contact_secondary FROM organizations')
+      .all<{ id: string; contact_primary: string | null; contact_secondary: string | null }>();
+    const updates = existingOrgs.results.map((org) => {
+      const parsed = parseOrganizersList(null, org.contact_primary, org.contact_secondary);
+      return db
+        .prepare('UPDATE organizations SET organizers_json = ? WHERE id = ?')
+        .bind(JSON.stringify(parsed), org.id);
+    });
+    if (updates.length > 0) {
+      await db.batch(updates);
+    }
+  }
+
+  // Ensure indexes, game_state, HotShots org, quarter_scores, and 100 squares
   const seedStatements: D1PreparedStatement[] = [
     db.prepare('CREATE INDEX IF NOT EXISTS idx_organizations_subdomain ON organizations(subdomain)'),
     db.prepare('CREATE INDEX IF NOT EXISTS idx_supporters_org ON supporters(org_id)'),
@@ -528,9 +524,9 @@ async function ensureDatabaseReady(db: D1Database): Promise<void> {
             id, subdomain, name, subtitle, short_mark, fundraiser_note,
             square_price_cents, custom_pick_enabled, custom_pick_label, america_mode_price_cents,
             pot_split_percent, fixed_prize_pool_cents, numbers_locked, col_numbers_json, row_numbers_json,
-            venmo_handle, venmo_url, contact_primary, contact_secondary,
+            venmo_handle, venmo_url, organizers_json, contact_primary, contact_secondary,
             q1_pct, q2_pct, q3_pct, q4_pct
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, NULL, NULL, ?, ?, ?, ?, ?, ?, ?, ?)
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, NULL, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         `)
         .bind(
           seed.id,
@@ -547,8 +543,9 @@ async function ensureDatabaseReady(db: D1Database): Promise<void> {
           seed.fixedPrizePoolCents,
           seed.venmoHandle,
           seed.venmoUrl,
-          seed.contactPrimary,
-          seed.contactSecondary,
+          JSON.stringify(seed.organizers),
+          seed.organizers[0] ?? '',
+          seed.organizers[1] ?? '',
           seed.q1Pct,
           seed.q2Pct,
           seed.q3Pct,
@@ -559,95 +556,26 @@ async function ensureDatabaseReady(db: D1Database): Promise<void> {
 
   await db.batch(seedStatements);
 
-  // Ensure every org has all 100 squares
-  const allOrgs = await listOrganizations(db);
-  for (const org of allOrgs) {
-    const sqCount = await db
-      .prepare('SELECT COUNT(*) AS cnt FROM squares WHERE org_id = ?')
-      .bind(org.id)
-      .first<{ cnt: number }>();
-    if (!sqCount || sqCount.cnt < 100) {
-      const inserts: D1PreparedStatement[] = [];
-      for (let r = 0; r < 10; r++) {
-        for (let c = 0; c < 10; c++) {
-          inserts.push(
-            db
-              .prepare('INSERT OR IGNORE INTO squares (org_id, row_index, col_index) VALUES (?, ?, ?)')
-              .bind(org.id, r, c)
-          );
-        }
+  // Ensure HotShots has all 100 squares
+  const sqCount = await db
+    .prepare('SELECT COUNT(*) AS cnt FROM squares WHERE org_id = ?')
+    .bind(ORG_ID)
+    .first<{ cnt: number }>();
+  if (!sqCount || sqCount.cnt < 100) {
+    const inserts: D1PreparedStatement[] = [];
+    for (let r = 0; r < 10; r++) {
+      for (let c = 0; c < 10; c++) {
+        inserts.push(
+          db
+            .prepare('INSERT OR IGNORE INTO squares (org_id, row_index, col_index) VALUES (?, ?, ?)')
+            .bind(ORG_ID, r, c)
+        );
       }
-      await db.batch(inserts);
     }
+    await db.batch(inserts);
   }
 
   schemaInitialized = true;
-}
-
-async function listOrganizations(db: D1Database): Promise<OrganizationSummary[]> {
-  const res = await db
-    .prepare('SELECT id, subdomain, name, short_mark FROM organizations ORDER BY created_at ASC, id ASC')
-    .all<{ id: string; subdomain: string; name: string; short_mark: string }>();
-  return res.results.map((r) => ({
-    id: r.id,
-    subdomain: r.subdomain,
-    name: r.name,
-    shortMark: r.short_mark,
-  }));
-}
-
-async function findOrganizationBySubdomain(
-  db: D1Database,
-  subdomain: string
-): Promise<OrganizationSummary | null> {
-  const slug = normalizeOrgSlug(subdomain);
-  if (!slug) return null;
-  const row = await db
-    .prepare('SELECT id, subdomain, name, short_mark FROM organizations WHERE subdomain = ? OR id = ?')
-    .bind(slug, slug)
-    .first<{ id: string; subdomain: string; name: string; short_mark: string }>();
-  if (!row) return null;
-  return {
-    id: row.id,
-    subdomain: row.subdomain,
-    name: row.name,
-    shortMark: row.short_mark,
-  };
-}
-
-async function resolveTenant(
-  request: Request,
-  db: D1Database
-): Promise<ResolvedTenantContext | null> {
-  const rawHost = getRequestHost(request);
-  const subSlug = extractSubdomainSlug(rawHost);
-
-  if (subSlug) {
-    const matched = await findOrganizationBySubdomain(db, subSlug);
-    if (!matched) return null;
-    return { org: matched, isPreviewHost: false };
-  }
-
-  const previewHost = isPreviewOrLocalHost(rawHost);
-  if (previewHost) {
-    const reqUrl = new URL(request.url);
-    const querySlug = reqUrl.searchParams.get('board');
-    const headerSlug = request.headers.get('x-board-slug');
-    const requested = normalizeOrgSlug(querySlug || headerSlug);
-    if (requested) {
-      const matched = await findOrganizationBySubdomain(db, requested);
-      if (matched) {
-        return { org: matched, isPreviewHost: true };
-      }
-    }
-  }
-
-  const fallback =
-    (await findOrganizationBySubdomain(db, DEFAULT_ORG_SLUG)) ??
-    (await listOrganizations(db))[0] ??
-    null;
-  if (!fallback) return null;
-  return { org: fallback, isPreviewHost: previewHost };
 }
 
 interface RawOrgRow {
@@ -668,6 +596,7 @@ interface RawOrgRow {
   row_numbers_json: string | null;
   venmo_handle: string;
   venmo_url: string;
+  organizers_json: string | null;
   contact_primary: string;
   contact_secondary: string;
   q1_pct: number;
@@ -676,7 +605,7 @@ interface RawOrgRow {
   q4_pct: number;
 }
 
-async function getBoardConfig(db: D1Database, orgId: string): Promise<BoardConfig> {
+async function getBoardConfig(db: D1Database, orgId: string = ORG_ID): Promise<BoardConfig> {
   const row = await db
     .prepare('SELECT * FROM organizations WHERE id = ?')
     .bind(orgId)
@@ -708,8 +637,7 @@ async function getBoardConfig(db: D1Database, orgId: string): Promise<BoardConfi
     rowNumbers: parseAxisNumbersJson(row.row_numbers_json),
     venmoHandle: row.venmo_handle,
     venmoUrl: row.venmo_url,
-    contactPrimary: row.contact_primary,
-    contactSecondary: row.contact_secondary,
+    organizers: parseOrganizersList(row.organizers_json, row.contact_primary, row.contact_secondary),
     q1Pct: row.q1_pct,
     q2Pct: row.q2_pct,
     q3Pct: row.q3_pct,
@@ -719,8 +647,7 @@ async function getBoardConfig(db: D1Database, orgId: string): Promise<BoardConfi
 
 async function getPublicBoard(
   db: D1Database,
-  orgId: string,
-  includePreviewBoards = false
+  orgId: string = ORG_ID
 ): Promise<PublicBoardResponse> {
   const config = await getBoardConfig(db, orgId);
 
@@ -898,26 +825,22 @@ async function getPublicBoard(
     totalDonatedCents: r.total_donated_cents,
   }));
 
-  const previewBoards = includePreviewBoards ? await listOrganizations(db) : undefined;
-
   return {
     config,
     stats,
     squares,
     quarters,
     topSupporters,
-    ...(previewBoards ? { previewBoards } : {}),
   };
 }
 
 async function getAdminOverview(
   db: D1Database,
-  orgId: string,
-  includePreviewBoards = false
+  orgId: string = ORG_ID
 ): Promise<AdminOverviewResponse> {
   const [board, supportersRes, transactionsRes, assignedSquaresRes, passkeysRes, invitesRes] =
     await Promise.all([
-      getPublicBoard(db, orgId, includePreviewBoards),
+      getPublicBoard(db, orgId),
       db
         .prepare(`
           SELECT
@@ -1070,9 +993,6 @@ async function getSessionFromRequest(
   const cookies = parseCookies(request.headers.get('cookie'));
   const cookieName = getSessionCookieName(orgId);
   let rawToken = cookies[cookieName] || '';
-  if (!rawToken && orgId === DEFAULT_ORG_SLUG) {
-    rawToken = cookies[LEGACY_BOBCATS_SESSION_COOKIE] || '';
-  }
   let viaCookie = rawToken.length >= 32;
 
   if (!viaCookie) {
@@ -1173,11 +1093,7 @@ async function handleApiRequest(request: Request, env: Env): Promise<Response> {
     return json({ ok: true });
   }
 
-  const tenant = await resolveTenant(request, db);
-  if (!tenant) {
-    return json({ error: 'Unknown fundraiser board for this subdomain.' }, 404);
-  }
-  const orgId = tenant.org.id;
+  const orgId = ORG_ID;
 
   // =========================================================================
   // PUBLIC BOARD API
@@ -1185,7 +1101,7 @@ async function handleApiRequest(request: Request, env: Env): Promise<Response> {
 
   if (pathname === '/api/board' && method === 'GET') {
     try {
-      return json(await getPublicBoard(db, orgId, tenant.isPreviewHost));
+      return json(await getPublicBoard(db, orgId));
     } catch (err) {
       console.error('GET /api/board error:', err);
       return json({ error: 'Failed to load board data.' }, 500);
@@ -1193,7 +1109,7 @@ async function handleApiRequest(request: Request, env: Env): Promise<Response> {
   }
 
   // =========================================================================
-  // WEBAUTHN PASSKEY AUTHENTICATION API (SCOPED PER ORGANIZATION)
+  // WEBAUTHN PASSKEY AUTHENTICATION API
   // =========================================================================
 
   if (pathname === '/api/auth/status' && method === 'GET') {
@@ -1205,7 +1121,6 @@ async function handleApiRequest(request: Request, env: Env): Promise<Response> {
         .first<{ cnt: number }>(),
       getSessionFromRequest(request, db, orgId),
     ]);
-    const previewBoards = tenant.isPreviewHost ? await listOrganizations(db) : undefined;
     return json({
       orgId: config.orgId,
       orgName: config.orgName,
@@ -1214,7 +1129,6 @@ async function handleApiRequest(request: Request, env: Env): Promise<Response> {
       hasPasskeys: (countRow?.cnt ?? 0) > 0,
       authenticated: session !== null,
       passkeyLabel: session?.passkeyLabel ?? null,
-      ...(previewBoards ? { previewBoards } : {}),
     });
   }
 
@@ -1650,7 +1564,7 @@ async function handleApiRequest(request: Request, env: Env): Promise<Response> {
     const authCheck = await requireAdminSession(request, db, orgId);
     if ('response' in authCheck) return authCheck.response;
     try {
-      return json(await getAdminOverview(db, orgId, tenant.isPreviewHost));
+      return json(await getAdminOverview(db, orgId));
     } catch (err) {
       console.error('GET /api/admin/overview error:', err);
       return json({ error: 'Failed to load admin dashboard.' }, 500);
@@ -2037,7 +1951,7 @@ async function handleApiRequest(request: Request, env: Env): Promise<Response> {
           })),
           revealedDigits,
           relocatedStandardSquare,
-          overview: await getAdminOverview(db, orgId, tenant.isPreviewHost),
+          overview: await getAdminOverview(db, orgId),
         },
         201
       );
@@ -2097,7 +2011,7 @@ async function handleApiRequest(request: Request, env: Env): Promise<Response> {
       if (statements.length > 0) {
         await db.batch(statements);
       }
-      return json({ overview: await getAdminOverview(db, orgId, tenant.isPreviewHost) });
+      return json({ overview: await getAdminOverview(db, orgId) });
     } catch (err) {
       console.error('PUT /api/admin/scores error:', err);
       return json({ error: 'Failed to update quarter scores.' }, 500);
@@ -2125,7 +2039,7 @@ async function handleApiRequest(request: Request, env: Env): Promise<Response> {
         .bind(JSON.stringify(colNumbers), JSON.stringify(rowNumbers), orgId)
         .run();
 
-      return json({ overview: await getAdminOverview(db, orgId, tenant.isPreviewHost) });
+      return json({ overview: await getAdminOverview(db, orgId) });
     } catch (err) {
       console.error('POST /api/admin/numbers/randomize error:', err);
       return json({ error: 'Failed to randomize and lock axis numbers.' }, 500);
@@ -2174,10 +2088,9 @@ async function handleApiRequest(request: Request, env: Env): Promise<Response> {
           : existing.fixedPrizePoolCents;
       const venmoHandle = typeof b.venmoHandle === 'string' ? b.venmoHandle.trim().slice(0, 50) : '';
       const venmoUrl = typeof b.venmoUrl === 'string' ? b.venmoUrl.trim().slice(0, 200) : '';
-      const contactPrimary =
-        typeof b.contactPrimary === 'string' ? b.contactPrimary.trim().slice(0, 60) : '';
-      const contactSecondary =
-        typeof b.contactSecondary === 'string' ? b.contactSecondary.trim().slice(0, 60) : '';
+      const organizers = Array.isArray(b.organizers)
+        ? sanitizeOrganizersList(b.organizers)
+        : existing.organizers;
       const q1Pct = Math.round(Number(b.q1Pct));
       const q2Pct = Math.round(Number(b.q2Pct));
       const q3Pct = Math.round(Number(b.q3Pct));
@@ -2212,6 +2125,9 @@ async function handleApiRequest(request: Request, env: Env): Promise<Response> {
       if (!venmoHandle || !isSafeHttpsUrl(venmoUrl)) {
         return json({ error: 'Provide a valid Venmo handle and https:// Venmo link.' }, 400);
       }
+      if (organizers.length === 0) {
+        return json({ error: 'Add at least one organizer name.' }, 400);
+      }
       if (
         [q1Pct, q2Pct, q3Pct, q4Pct].some((v) => !Number.isFinite(v) || v < 0 || v > 100) ||
         q1Pct + q2Pct + q3Pct + q4Pct !== 100
@@ -2243,6 +2159,7 @@ async function handleApiRequest(request: Request, env: Env): Promise<Response> {
               fixed_prize_pool_cents = ?,
               venmo_handle = ?,
               venmo_url = ?,
+              organizers_json = ?,
               contact_primary = ?,
               contact_secondary = ?,
               q1_pct = ?,
@@ -2265,8 +2182,9 @@ async function handleApiRequest(request: Request, env: Env): Promise<Response> {
             fixedPrizePoolCents,
             venmoHandle,
             venmoUrl,
-            contactPrimary || existing.contactPrimary,
-            contactSecondary,
+            JSON.stringify(organizers),
+            organizers[0] ?? '',
+            organizers[1] ?? '',
             q1Pct,
             q2Pct,
             q3Pct,
@@ -2275,7 +2193,7 @@ async function handleApiRequest(request: Request, env: Env): Promise<Response> {
           ),
       ]);
 
-      return json({ overview: await getAdminOverview(db, orgId, tenant.isPreviewHost) });
+      return json({ overview: await getAdminOverview(db, orgId) });
     } catch (err) {
       console.error('PUT /api/admin/settings error:', err);
       return json({ error: 'Failed to save fundraiser settings.' }, 500);
@@ -2289,7 +2207,7 @@ async function handleApiRequest(request: Request, env: Env): Promise<Response> {
       const body = await parseJsonBody(request);
       const rawLabel = typeof body.label === 'string' ? body.label.trim() : '';
       if (!rawLabel) {
-        return json({ error: 'Enter a name for the passkey (for example, "Doug Smith").' }, 400);
+        return json({ error: 'Enter a name for the passkey (for example, "Mikey").' }, 400);
       }
       const label = rawLabel.slice(0, 60);
       const inviteId = randomHex(8);
@@ -2307,15 +2225,14 @@ async function handleApiRequest(request: Request, env: Env): Promise<Response> {
       ]);
 
       const { expectedOrigin } = getWebAuthnOriginAndRpId(request);
-      const boardQuery = tenant.isPreviewHost ? `&board=${encodeURIComponent(orgId)}` : '';
-      const inviteUrl = `${expectedOrigin}/admin?invite=${rawInviteToken}${boardQuery}`;
+      const inviteUrl = `${expectedOrigin}/admin?invite=${rawInviteToken}`;
 
       return json(
         {
           inviteId,
           label,
           inviteUrl,
-          overview: await getAdminOverview(db, orgId, tenant.isPreviewHost),
+          overview: await getAdminOverview(db, orgId),
         },
         201
       );
@@ -2337,7 +2254,7 @@ async function handleApiRequest(request: Request, env: Env): Promise<Response> {
       if ((res.meta.changes ?? 0) === 0) {
         return json({ error: 'Invite link not found.' }, 404);
       }
-      return json({ overview: await getAdminOverview(db, orgId, tenant.isPreviewHost) });
+      return json({ overview: await getAdminOverview(db, orgId) });
     } catch (err) {
       console.error('DELETE /api/admin/passkeys/invites error:', err);
       return json({ error: 'Failed to revoke invite link.' }, 500);
@@ -2363,7 +2280,7 @@ async function handleApiRequest(request: Request, env: Env): Promise<Response> {
       if ((res.meta.changes ?? 0) === 0) {
         return json({ error: 'Passkey not found.' }, 404);
       }
-      return json({ overview: await getAdminOverview(db, orgId, tenant.isPreviewHost) });
+      return json({ overview: await getAdminOverview(db, orgId) });
     } catch (err) {
       console.error('DELETE /api/admin/passkeys error:', err);
       return json({ error: 'Failed to remove passkey.' }, 500);
@@ -2392,7 +2309,7 @@ async function handleApiRequest(request: Request, env: Env): Promise<Response> {
           `)
           .bind(orgId),
       ]);
-      return json({ overview: await getAdminOverview(db, orgId, tenant.isPreviewHost) });
+      return json({ overview: await getAdminOverview(db, orgId) });
     } catch (err) {
       console.error('POST /api/admin/board/reset error:', err);
       return json({ error: 'Failed to reset board data.' }, 500);
@@ -2416,8 +2333,6 @@ export default {
       const rewrittenHtml = injectShareMetaTags(rawHtml, {
         origin: url.origin,
         pathname: url.pathname,
-        hostname: url.hostname,
-        boardParam: url.searchParams.get('board'),
       });
       const headers = new Headers(assetResponse.headers);
       headers.delete('content-length');

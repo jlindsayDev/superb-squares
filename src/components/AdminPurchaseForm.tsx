@@ -5,13 +5,12 @@ import {
   normalizeAxisNumbers,
   type GridCellSnapshot,
 } from '../shared/americaMode.ts';
-import { apiUrl, getBoardHeaders } from '../lib/boardClient.ts';
+import { getAdminHeaders } from '../lib/boardClient.ts';
 import { formatDollars, formatSquareCoord } from '../lib/format.ts';
 import { AlertCircle, ArrowRightLeft, CheckCircle2, Star } from 'lucide-react';
 
 interface AdminPurchaseFormProps {
   overview: AdminOverviewResponse;
-  boardSlug: string | null;
   onSuccess: (updated: AdminOverviewResponse, message: string) => void;
 }
 
@@ -26,7 +25,7 @@ function sanitizeDecimalInput(raw: string): string {
   return `${cleaned.slice(0, dotIdx + 1)}${cleaned.slice(dotIdx + 1).replace(/\./g, '').slice(0, 2)}`;
 }
 
-export function AdminPurchaseForm({ overview, boardSlug, onSuccess }: AdminPurchaseFormProps) {
+export function AdminPurchaseForm({ overview, onSuccess }: AdminPurchaseFormProps) {
   const { config, stats, supporters, squares } = overview;
 
   const [supporterType, setSupporterType] = useState<'new' | 'returning'>('new');
@@ -223,10 +222,10 @@ export function AdminPurchaseForm({ overview, boardSlug, onSuccess }: AdminPurch
         notes: notes.trim(),
       };
 
-      const res = await fetch(apiUrl('/api/admin/purchases', boardSlug), {
+      const res = await fetch('/api/admin/purchases', {
         method: 'POST',
         credentials: 'include',
-        headers: getBoardHeaders(boardSlug, { 'Content-Type': 'application/json' }),
+        headers: getAdminHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify(payload),
       });
       const data = await res.json();

@@ -2,13 +2,6 @@ export type PurchaseMode = 'standard' | 'america_mode';
 
 export type QuarterKey = 'Q1' | 'Q2' | 'Q3' | 'Q4';
 
-export interface OrganizationSummary {
-  id: string;
-  subdomain: string;
-  name: string;
-  shortMark: string;
-}
-
 export interface BoardConfig {
   orgId: string;
   orgSubdomain: string;
@@ -29,8 +22,7 @@ export interface BoardConfig {
   rowNumbers: (number | null)[] | null;
   venmoHandle: string;
   venmoUrl: string;
-  contactPrimary: string;
-  contactSecondary: string;
+  organizers: string[];
   q1Pct: number;
   q2Pct: number;
   q3Pct: number;
@@ -93,7 +85,6 @@ export interface PublicBoardResponse {
   squares: SquareCell[];
   quarters: QuarterResult[];
   topSupporters: TopSupporter[];
-  previewBoards?: OrganizationSummary[];
 }
 
 export interface SupporterRecord {
@@ -160,5 +151,4 @@ export interface AuthStatusResponse {
   hasPasskeys: boolean;
   authenticated: boolean;
   passkeyLabel: string | null;
-  previewBoards?: OrganizationSummary[];
 }

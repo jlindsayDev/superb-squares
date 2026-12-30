@@ -1,6 +1,4 @@
--- Cloudflare D1-compatible SQLite schema for Multi-Team Super Bowl Squares
--- Shared game matchup & quarter scores across organizations; isolated boards, supporters,
--- transactions, settings, and WebAuthn admin passkeys per organization.
+-- Cloudflare D1-compatible SQLite schema for Palm Springs Hotshots Super Bowl Squares
 
 CREATE TABLE IF NOT EXISTS game_state (
   id INTEGER PRIMARY KEY CHECK (id = 1),
@@ -13,9 +11,9 @@ CREATE TABLE IF NOT EXISTS organizations (
   id TEXT PRIMARY KEY,
   subdomain TEXT UNIQUE NOT NULL,
   name TEXT NOT NULL,
-  subtitle TEXT NOT NULL DEFAULT 'Super Bowl Squares Fundraiser',
-  short_mark TEXT NOT NULL DEFAULT 'SQ',
-  fundraiser_note TEXT NOT NULL DEFAULT 'Team gear, fields & tournament fees',
+  subtitle TEXT NOT NULL DEFAULT 'Palm Springs Hotshots Fundraiser',
+  short_mark TEXT NOT NULL DEFAULT 'HS',
+  fundraiser_note TEXT NOT NULL DEFAULT 'Team gear, travel & tournament fees',
   square_price_cents INTEGER NOT NULL DEFAULT 2000,
   custom_pick_enabled INTEGER NOT NULL DEFAULT 0,
   custom_pick_label TEXT NOT NULL DEFAULT 'Pick-Your-Numbers',
@@ -25,10 +23,11 @@ CREATE TABLE IF NOT EXISTS organizations (
   numbers_locked INTEGER NOT NULL DEFAULT 0,
   col_numbers_json TEXT,
   row_numbers_json TEXT,
-  venmo_handle TEXT NOT NULL DEFAULT '@TeamFundraiser',
-  venmo_url TEXT NOT NULL DEFAULT 'https://venmo.com/',
-  contact_primary TEXT NOT NULL DEFAULT 'Organizer',
-  contact_secondary TEXT NOT NULL DEFAULT '',
+  venmo_handle TEXT NOT NULL DEFAULT '@HotShotsSoftball',
+  venmo_url TEXT NOT NULL DEFAULT 'https://venmo.com/u/HotShotsSoftball',
+  contact_primary TEXT NOT NULL DEFAULT 'Mikey',
+  contact_secondary TEXT NOT NULL DEFAULT 'Ivory',
+  organizers_json TEXT,
   q1_pct INTEGER NOT NULL DEFAULT 15,
   q2_pct INTEGER NOT NULL DEFAULT 25,
   q3_pct INTEGER NOT NULL DEFAULT 20,
@@ -39,7 +38,7 @@ CREATE TABLE IF NOT EXISTS organizations (
 
 CREATE TABLE IF NOT EXISTS supporters (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
-  org_id TEXT NOT NULL DEFAULT 'bobcats',
+  org_id TEXT NOT NULL DEFAULT 'hotshots',
   name TEXT NOT NULL,
   contact TEXT NOT NULL DEFAULT '',
   created_at TEXT NOT NULL DEFAULT (datetime('now')),
@@ -48,7 +47,7 @@ CREATE TABLE IF NOT EXISTS supporters (
 
 CREATE TABLE IF NOT EXISTS transactions (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
-  org_id TEXT NOT NULL DEFAULT 'bobcats',
+  org_id TEXT NOT NULL DEFAULT 'hotshots',
   supporter_id INTEGER NOT NULL,
   purchase_mode TEXT NOT NULL CHECK (purchase_mode IN ('standard', 'america_mode')),
   square_count INTEGER NOT NULL CHECK (square_count >= 1),
@@ -64,7 +63,7 @@ CREATE TABLE IF NOT EXISTS transactions (
 
 CREATE TABLE IF NOT EXISTS squares (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
-  org_id TEXT NOT NULL DEFAULT 'bobcats',
+  org_id TEXT NOT NULL DEFAULT 'hotshots',
   row_index INTEGER NOT NULL CHECK (row_index >= 0 AND row_index <= 9),
   col_index INTEGER NOT NULL CHECK (col_index >= 0 AND col_index <= 9),
   supporter_id INTEGER,
@@ -78,7 +77,6 @@ CREATE TABLE IF NOT EXISTS squares (
   FOREIGN KEY (transaction_id) REFERENCES transactions(id)
 );
 
--- Shared across all organizations
 CREATE TABLE IF NOT EXISTS quarter_scores (
   quarter TEXT PRIMARY KEY CHECK (quarter IN ('Q1', 'Q2', 'Q3', 'Q4')),
   team_a_score INTEGER,
@@ -89,7 +87,7 @@ CREATE TABLE IF NOT EXISTS quarter_scores (
 
 CREATE TABLE IF NOT EXISTS admin_passkeys (
   id TEXT PRIMARY KEY,
-  org_id TEXT NOT NULL DEFAULT 'bobcats',
+  org_id TEXT NOT NULL DEFAULT 'hotshots',
   label TEXT NOT NULL,
   public_key TEXT NOT NULL,
   counter INTEGER NOT NULL DEFAULT 0,
@@ -101,7 +99,7 @@ CREATE TABLE IF NOT EXISTS admin_passkeys (
 
 CREATE TABLE IF NOT EXISTS admin_sessions (
   token_hash TEXT PRIMARY KEY,
-  org_id TEXT NOT NULL DEFAULT 'bobcats',
+  org_id TEXT NOT NULL DEFAULT 'hotshots',
   passkey_id TEXT NOT NULL,
   passkey_label TEXT NOT NULL,
   created_at TEXT NOT NULL DEFAULT (datetime('now')),
@@ -112,7 +110,7 @@ CREATE TABLE IF NOT EXISTS admin_sessions (
 
 CREATE TABLE IF NOT EXISTS passkey_invites (
   id TEXT PRIMARY KEY,
-  org_id TEXT NOT NULL DEFAULT 'bobcats',
+  org_id TEXT NOT NULL DEFAULT 'hotshots',
   token_hash TEXT UNIQUE NOT NULL,
   label TEXT NOT NULL,
   created_at TEXT NOT NULL DEFAULT (datetime('now')),

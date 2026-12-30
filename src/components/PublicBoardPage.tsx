@@ -1,15 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { PublicBoardResponse, QuarterResult } from '../shared/types.ts';
-import { formatContactList } from '../shared/orgs.ts';
-import { apiUrl } from '../lib/boardClient.ts';
+import { formatOrganizerList } from '../shared/orgs.ts';
 import { formatDollars, getSafeExternalHref } from '../lib/format.ts';
-import {
-  applyOrgTheme,
-  getOrgQrColor,
-  HOTSHOTS_BRAND_ASSETS,
-  isHotshotsOrg,
-} from '../lib/orgTheme.ts';
-import { TeamCrest } from './TeamCrest.tsx';
+import { HOTSHOTS_BRAND_ASSETS, HOTSHOTS_QR_COLOR } from '../lib/orgTheme.ts';
 import { PublicScoreboard } from './PublicScoreboard.tsx';
 import { SquaresGrid } from './SquaresGrid.tsx';
 import { ThemeToggle } from './ThemeToggle.tsx';
@@ -17,24 +10,16 @@ import { VenmoQrCode } from './VenmoQrCode.tsx';
 import { Check, Copy, ExternalLink, Lock } from 'lucide-react';
 
 interface PublicBoardPageProps {
-  boardSlug: string | null;
-  onSelectPreviewBoard: (slug: string) => void;
   onNavigateAdmin: () => void;
 }
 
 const INITIAL_SUPPORTERS_SHOWN = 5;
 
-export function PublicBoardPage({
-  boardSlug,
-  onSelectPreviewBoard,
-  onNavigateAdmin,
-}: PublicBoardPageProps) {
+export function PublicBoardPage({ onNavigateAdmin }: PublicBoardPageProps) {
   const [board, setBoard] = useState<PublicBoardResponse | null>(null);
   const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const [searchQuery, setSearchQuery] = useState('');
   const [highlightedSupporterId, setHighlightedSupporterId] = useState<number | null>(null);
   const [highlightedSquareCoord, setHighlightedSquareCoord] = useState<{
     rowIndex: number;
@@ -44,39 +29,29 @@ export function PublicBoardPage({
   const [copiedHandle, setCopiedHandle] = useState(false);
   const [showAllSupporters, setShowAllSupporters] = useState(false);
 
-  const fetchBoard = useCallback(
-    async (isRefresh = false) => {
-      try {
-        if (isRefresh) setRefreshing(true);
-        else setLoading(true);
-        setError(null);
+  const fetchBoard = useCallback(async () => {
+    try {
+      setLoading(true);
+      setError(null);
 
-        const res = await fetch(apiUrl('/api/board', boardSlug));
-        if (!res.ok) {
-          const payload = await res.json().catch(() => ({}));
-          throw new Error(
-            (payload as { error?: string }).error || 'Could not load the Super Bowl Squares board.'
-          );
-        }
-        const data = (await res.json()) as PublicBoardResponse;
-        setBoard(data);
-      } catch (err) {
-        setError(err instanceof Error ? err.message : 'Unable to connect to the server.');
-      } finally {
-        setLoading(false);
-        setRefreshing(false);
+      const res = await fetch('/api/board');
+      if (!res.ok) {
+        const payload = await res.json().catch(() => ({}));
+        throw new Error(
+          (payload as { error?: string }).error || 'Could not load the Super Bowl Squares board.'
+        );
       }
-    },
-    [boardSlug]
-  );
+      const data = (await res.json()) as PublicBoardResponse;
+      setBoard(data);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to connect to the server.');
+    } finally {
+      setLoading(false);
+    }
+  }, []);
 
   useEffect(() => {
-    setSearchQuery('');
-    setHighlightedSupporterId(null);
-    setHighlightedSquareCoord(null);
-    setActiveQuarter(null);
-    setShowAllSupporters(false);
-    void fetchBoard(false);
+    void fetchBoard();
   }, [fetchBoard]);
 
   useEffect(() => {
@@ -85,17 +60,9 @@ export function PublicBoardPage({
     }
   }, [board?.config.orgName]);
 
-  const activeOrgId = board?.config.orgId ?? boardSlug;
-  const isHotshots = isHotshotsOrg(activeOrgId);
-
-  useEffect(() => {
-    applyOrgTheme(activeOrgId);
-  }, [activeOrgId]);
-
   function handleSelectQuarter(q: QuarterResult) {
     if (!q.winningSquare) return;
     setHighlightedSupporterId(null);
-    setSearchQuery('');
     if (activeQuarter === q.quarter) {
       setActiveQuarter(null);
       setHighlightedSquareCoord(null);
@@ -112,7 +79,6 @@ export function PublicBoardPage({
   function handleHighlightSupporter(supporterId: number) {
     setActiveQuarter(null);
     setHighlightedSquareCoord(null);
-    setSearchQuery('');
     setHighlightedSupporterId((prev) => (prev === supporterId ? null : supporterId));
     document.getElementById('grid')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }
@@ -128,7 +94,7 @@ export function PublicBoardPage({
   }
 
   const contactsDisplay = board
-    ? formatContactList(board.config.contactPrimary, board.config.contactSecondary)
+    ? formatOrganizerList(board.config.organizers)
     : 'the organizers';
 
   const visibleSupporters = board
@@ -139,66 +105,32 @@ export function PublicBoardPage({
 
   return (
     <div className="min-h-screen flex flex-col bg-chalk text-ink">
-      {/* Compact 3-Zone Top Bar */}
+      {/* Compact Top Bar */}
       <header className="sticky top-0 z-30 bg-surface/95 backdrop-blur-sm border-b border-hairline">
-        {isHotshots && <div className="h-[3px] w-full hotshots-sunset-rule" aria-hidden="true" />}
+        <div className="h-[3px] w-full hotshots-sunset-rule" aria-hidden="true" />
         <div className="max-w-7xl mx-auto px-3 sm:px-6 h-12 sm:h-14 flex items-center justify-between gap-4 sm:gap-8">
           <a
             href="#top"
             className="inline-flex items-center gap-2 font-display text-lg sm:text-2xl font-bold tracking-tight text-field-900 dark:text-field-300 whitespace-nowrap shrink-0"
           >
-            {isHotshots && (
-              <>
-                <img
-                  src={HOTSHOTS_BRAND_ASSETS.orbitSunsetPurple}
-                  alt=""
-                  aria-hidden="true"
-                  referrerPolicy="no-referrer"
-                  className="w-7 h-7 sm:w-8 sm:h-8 object-contain shrink-0 dark:hidden"
-                />
-                <img
-                  src={HOTSHOTS_BRAND_ASSETS.orbitSunsetCream}
-                  alt=""
-                  aria-hidden="true"
-                  referrerPolicy="no-referrer"
-                  className="w-7 h-7 sm:w-8 sm:h-8 object-contain shrink-0 hidden dark:block"
-                />
-              </>
-            )}
+            <img
+              src={HOTSHOTS_BRAND_ASSETS.orbitSunsetPurple}
+              alt=""
+              aria-hidden="true"
+              referrerPolicy="no-referrer"
+              className="w-7 h-7 sm:w-8 sm:h-8 object-contain shrink-0 dark:hidden"
+            />
+            <img
+              src={HOTSHOTS_BRAND_ASSETS.orbitSunsetCream}
+              alt=""
+              aria-hidden="true"
+              referrerPolicy="no-referrer"
+              className="w-7 h-7 sm:w-8 sm:h-8 object-contain shrink-0 hidden dark:block"
+            />
             <span>
-              {board?.config.orgName ? `${board.config.orgName} Squares` : 'Super Bowl Squares'}
+              {board?.config.orgName ? `${board.config.orgName} Squares` : 'HotShots Squares'}
             </span>
           </a>
-
-          <nav
-            aria-label="Primary"
-            className="hidden md:flex items-center gap-6 text-sm font-medium text-ink-muted"
-          >
-            <a
-              href="#scoreboard"
-              className="hover:text-field-800 dark:hover:text-field-300 transition-colors whitespace-nowrap shrink-0"
-            >
-              Scores
-            </a>
-            <a
-              href="#grid"
-              className="hover:text-field-800 dark:hover:text-field-300 transition-colors whitespace-nowrap shrink-0"
-            >
-              The Grid
-            </a>
-            <a
-              href="#claim-squares"
-              className="hover:text-field-800 dark:hover:text-field-300 transition-colors whitespace-nowrap shrink-0"
-            >
-              Enter Free
-            </a>
-            <a
-              href="#supporters"
-              className="hover:text-field-800 dark:hover:text-field-300 transition-colors whitespace-nowrap shrink-0"
-            >
-              Supporters
-            </a>
-          </nav>
 
           <div className="flex items-center gap-2 shrink-0">
             <ThemeToggle />
@@ -228,7 +160,7 @@ export function PublicBoardPage({
             <p className="text-sm text-ink-muted mt-1.5">{error}</p>
             <button
               type="button"
-              onClick={() => void fetchBoard(false)}
+              onClick={() => void fetchBoard()}
               className="mt-4 min-h-[44px] px-5 py-2 rounded-lg bg-field-800 dark:bg-field-700 text-white text-sm font-semibold hover:bg-field-700 dark:hover:bg-field-600 cursor-pointer"
             >
               Try Again
@@ -236,87 +168,37 @@ export function PublicBoardPage({
           </div>
         ) : board ? (
           <>
-            {/* Preview-Only Subdomain Switcher (compact single line; hidden on real subdomains) */}
-            {board.previewBoards && board.previewBoards.length > 1 && (
-              <div className="flex items-center justify-between gap-2 rounded-xl bg-surface border border-hairline px-3 py-1.5">
-                <span className="text-xs font-medium text-ink-muted">Board Preview</span>
-                <div
-                  role="group"
-                  aria-label="Switch team board preview"
-                  className="inline-flex items-center gap-1 p-0.5 rounded-lg bg-chalk border border-hairline"
-                >
-                  {board.previewBoards.map((org) => {
-                    const isActive = org.id === board.config.orgId;
-                    return (
-                      <button
-                        key={org.id}
-                        type="button"
-                        onClick={() => onSelectPreviewBoard(org.subdomain)}
-                        aria-pressed={isActive}
-                        className={`min-h-[32px] px-2.5 py-1 rounded-md text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
-                          isActive
-                            ? 'bg-field-800 dark:bg-field-700 text-white'
-                            : 'text-ink-muted hover:text-ink'
-                        }`}
-                      >
-                        {org.name}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
-
             {/* Compact Hero Row + Single-Line 4-Metric Strip */}
             <section className="space-y-2.5">
-              {isHotshots ? (
-                <div className="relative rounded-xl overflow-hidden bg-[#352068] border border-[#352068]/25 dark:border-hairline">
+              <div className="relative rounded-xl overflow-hidden bg-[#352068] border border-[#352068]/25 dark:border-hairline">
+                <img
+                  src={HOTSHOTS_BRAND_ASSETS.desertLandscape}
+                  alt=""
+                  aria-hidden="true"
+                  referrerPolicy="no-referrer"
+                  className="absolute inset-0 w-full h-full object-cover object-right-bottom opacity-90 pointer-events-none select-none"
+                />
+                <div
+                  aria-hidden="true"
+                  className="absolute inset-0 bg-gradient-to-r from-[#352068] via-[#352068]/90 to-[#352068]/35"
+                />
+                <div className="relative z-10 px-3.5 py-2.5 sm:px-5 sm:py-3.5 flex items-center gap-3.5 sm:gap-5">
                   <img
-                    src={HOTSHOTS_BRAND_ASSETS.desertLandscape}
-                    alt=""
-                    aria-hidden="true"
+                    src={HOTSHOTS_BRAND_ASSETS.lockupCream}
+                    alt={`${board.config.orgName} wordmark and classic sunset`}
                     referrerPolicy="no-referrer"
-                    className="absolute inset-0 w-full h-full object-cover object-right-bottom opacity-90 pointer-events-none select-none"
-                  />
-                  <div
-                    aria-hidden="true"
-                    className="absolute inset-0 bg-gradient-to-r from-[#352068] via-[#352068]/90 to-[#352068]/35"
-                  />
-                  <div className="relative z-10 px-3.5 py-2.5 sm:px-5 sm:py-3.5 flex items-center gap-3.5 sm:gap-5">
-                    <img
-                      src={HOTSHOTS_BRAND_ASSETS.lockupCream}
-                      alt={`${board.config.orgName} wordmark and classic sunset`}
-                      referrerPolicy="no-referrer"
-                      className="h-11 sm:h-14 w-auto object-contain shrink-0"
-                    />
-                    <div className="min-w-0">
-                      <h1 className="font-display text-xl sm:text-3xl font-black tracking-tight text-[#FFF2E1] leading-none">
-                        Super Bowl Squares
-                      </h1>
-                      <p className="text-xs text-[#FFF2E1]/90 mt-1 truncate">
-                        {board.config.teamAName} vs. {board.config.teamBName} · Free entry · Fixed prizes · Optional team fundraiser
-                      </p>
-                    </div>
-                  </div>
-                </div>
-              ) : (
-                <div className="flex items-center gap-3">
-                  <TeamCrest
-                    orgId={board.config.orgId}
-                    orgName={board.config.orgName}
-                    shortMark={board.config.orgShortMark}
-                    className="w-10 h-10 sm:w-12 sm:h-12 border border-hairline p-0.5"
+                    className="h-11 sm:h-14 w-auto object-contain shrink-0"
                   />
                   <div className="min-w-0">
-                    <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-ink leading-none">
-                      {board.config.orgName} Super Bowl Squares
+                    <h1 className="font-display text-xl sm:text-3xl font-black tracking-tight text-[#FFF2E1] leading-none">
+                      Super Bowl Squares
                     </h1>
-                    <p className="text-xs text-ink-muted mt-1 truncate">
+                    <p className="text-xs text-[#FFF2E1]/90 mt-1 truncate">
                       {board.config.teamAName} vs. {board.config.teamBName} · Free entry · Fixed prizes · Optional team fundraiser
                     </p>
                   </div>
                 </div>
-              )}
+              </div>
 
               <div className="grid grid-cols-4 gap-px bg-hairline rounded-xl overflow-hidden border border-hairline">
                 <div className="bg-surface px-2.5 py-2 sm:px-4 sm:py-2.5">
@@ -363,17 +245,14 @@ export function PublicBoardPage({
               config={board.config}
               squares={board.squares}
               quarters={board.quarters}
-              searchQuery={searchQuery}
-              onSearchChange={setSearchQuery}
               highlightedSupporterId={highlightedSupporterId}
               highlightedSquareCoord={highlightedSquareCoord}
+              onHighlightSupporter={handleHighlightSupporter}
               onClearExternalHighlight={() => {
                 setHighlightedSupporterId(null);
                 setHighlightedSquareCoord(null);
                 setActiveQuarter(null);
               }}
-              onRefresh={() => void fetchBoard(true)}
-              refreshing={refreshing}
             />
 
             {/* Free Entry Rules & Separate Optional Team Donation */}
@@ -384,21 +263,17 @@ export function PublicBoardPage({
             >
               {/* Left: Optional Team Fundraiser (100% supports the team; completely separate from free entry) */}
               <div className="lg:col-span-5 relative rounded-xl overflow-hidden bg-field-800 dark:bg-field-900 text-white border border-field-700/30 p-4 sm:p-5 flex flex-col justify-between gap-4">
-                {isHotshots && (
-                  <>
-                    <div
-                      aria-hidden="true"
-                      className="absolute top-0 inset-x-0 h-[3px] hotshots-sunset-rule"
-                    />
-                    <img
-                      src={HOTSHOTS_BRAND_ASSETS.desertLandscape}
-                      alt=""
-                      aria-hidden="true"
-                      referrerPolicy="no-referrer"
-                      className="absolute bottom-0 inset-x-0 w-full h-24 object-cover object-bottom opacity-20 pointer-events-none select-none"
-                    />
-                  </>
-                )}
+                <div
+                  aria-hidden="true"
+                  className="absolute top-0 inset-x-0 h-[3px] hotshots-sunset-rule"
+                />
+                <img
+                  src={HOTSHOTS_BRAND_ASSETS.desertLandscape}
+                  alt=""
+                  aria-hidden="true"
+                  referrerPolicy="no-referrer"
+                  className="absolute bottom-0 inset-x-0 w-full h-24 object-cover object-bottom opacity-20 pointer-events-none select-none"
+                />
                 <div className="relative z-10">
                   <h2
                     id="donate-heading"
@@ -419,7 +294,7 @@ export function PublicBoardPage({
                         url={board.config.venmoUrl}
                         handle={board.config.venmoHandle}
                         size={104}
-                        fgColor={getOrgQrColor(board.config.orgId)}
+                        fgColor={HOTSHOTS_QR_COLOR}
                       />
                     </div>
                     <div className="min-w-0 flex-1 space-y-2">

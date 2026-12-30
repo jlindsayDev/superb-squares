@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { AdminOverviewResponse, QuarterKey } from '../shared/types.ts';
 import { DEFAULT_CUSTOM_PICK_LABEL } from '../shared/orgs.ts';
-import { apiUrl, buildClientPath, getBoardHeaders } from '../lib/boardClient.ts';
+import { getAdminHeaders } from '../lib/boardClient.ts';
 import {
   formatDollars,
   formatExactDollars,
@@ -9,7 +9,7 @@ import {
   formatTimestamp,
 } from '../lib/format.ts';
 import { countRevealedAxisNumbers } from '../shared/americaMode.ts';
-import { applyOrgTheme, HOTSHOTS_BRAND_ASSETS, isHotshotsOrg } from '../lib/orgTheme.ts';
+import { HOTSHOTS_BRAND_ASSETS } from '../lib/orgTheme.ts';
 import { AdminPasskeyGate } from './AdminPasskeyGate.tsx';
 import { AdminPurchaseForm } from './AdminPurchaseForm.tsx';
 import { ThemeToggle } from './ThemeToggle.tsx';
@@ -22,26 +22,26 @@ import {
   Link2,
   Lock,
   LogOut,
+  Plus,
   RotateCcw,
   Search,
   Shuffle,
   Trash2,
+  X,
 } from 'lucide-react';
 
 type AdminTab = 'purchase' | 'scores' | 'transactions' | 'settings';
 
 interface AdminDashboardPageProps {
-  boardSlug: string | null;
-  onSelectPreviewBoard: (slug: string) => void;
   onNavigateHome: () => void;
 }
 
-function readAndStripInviteParam(boardSlug: string | null): string | null {
+function readAndStripInviteParam(): string | null {
   if (typeof window === 'undefined') return null;
   const params = new URLSearchParams(window.location.search);
   const invite = params.get('invite');
   if (invite) {
-    window.history.replaceState({}, '', buildClientPath('/admin', boardSlug));
+    window.history.replaceState({}, '', '/admin');
     return invite.trim();
   }
   return null;
@@ -58,14 +58,8 @@ function sanitizeDecimalInput(raw: string): string {
   return `${cleaned.slice(0, dotIdx + 1)}${cleaned.slice(dotIdx + 1).replace(/\./g, '').slice(0, 2)}`;
 }
 
-export function AdminDashboardPage({
-  boardSlug,
-  onSelectPreviewBoard,
-  onNavigateHome,
-}: AdminDashboardPageProps) {
-  const [inviteToken, setInviteToken] = useState<string | null>(() =>
-    readAndStripInviteParam(boardSlug)
-  );
+export function AdminDashboardPage({ onNavigateHome }: AdminDashboardPageProps) {
+  const [inviteToken, setInviteToken] = useState<string | null>(() => readAndStripInviteParam());
   const [authenticated, setAuthenticated] = useState(false);
   const [sessionNotice, setSessionNotice] = useState<string | null>(null);
   const [passkeyLabel, setPasskeyLabel] = useState<string>('');
@@ -74,18 +68,6 @@ export function AdminDashboardPage({
   const [activeTab, setActiveTab] = useState<AdminTab>('purchase');
   const [toast, setToast] = useState<string | null>(null);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
-
-  useEffect(() => {
-    setAuthenticated(false);
-    setOverview(null);
-    setSessionNotice(null);
-    setPasskeyLabel('');
-    setGeneratedInvite(null);
-    setErrorBanner(null);
-    setToast(null);
-    setConfirmLockNumbers(false);
-    setConfirmResetBoard(false);
-  }, [boardSlug]);
 
   // Score form state
   const [scoreDraft, setScoreDraft] = useState<
@@ -119,8 +101,7 @@ export function AdminDashboardPage({
     potSplitPercent: '0',
     venmoHandle: '',
     venmoUrl: '',
-    contactPrimary: '',
-    contactSecondary: '',
+    organizers: ['Mikey', 'Ivory', 'Josh'] as string[],
     q1Pct: '15',
     q2Pct: '25',
     q3Pct: '20',
@@ -178,8 +159,7 @@ export function AdminDashboardPage({
       potSplitPercent: String(data.config.potSplitPercent),
       venmoHandle: data.config.venmoHandle,
       venmoUrl: data.config.venmoUrl,
-      contactPrimary: data.config.contactPrimary,
-      contactSecondary: data.config.contactSecondary,
+      organizers: data.config.organizers.length > 0 ? [...data.config.organizers] : [''],
       q1Pct: String(data.config.q1Pct),
       q2Pct: String(data.config.q2Pct),
       q3Pct: String(data.config.q3Pct),
@@ -191,7 +171,7 @@ export function AdminDashboardPage({
     setLoading(true);
     setErrorBanner(null);
     try {
-      const res = await fetch(apiUrl('/api/admin/overview', boardSlug), {
+      const res = await fetch('/api/admin/overview', {
         credentials: 'include',
       });
       if (res.status === 401) {
@@ -213,20 +193,13 @@ export function AdminDashboardPage({
     } finally {
       setLoading(false);
     }
-  }, [boardSlug, syncDraftsFromOverview]);
+  }, [syncDraftsFromOverview]);
 
   useEffect(() => {
     if (authenticated) {
       void fetchOverview();
     }
   }, [authenticated, fetchOverview]);
-
-  const activeOrgId = overview?.config.orgId ?? boardSlug;
-  const isHotshots = isHotshotsOrg(activeOrgId);
-
-  useEffect(() => {
-    applyOrgTheme(activeOrgId);
-  }, [activeOrgId]);
 
   useEffect(() => {
     if (overview?.config.orgName) {
@@ -242,10 +215,10 @@ export function AdminDashboardPage({
 
   async function handleLogout() {
     try {
-      await fetch(apiUrl('/api/auth/logout', boardSlug), {
+      await fetch('/api/auth/logout', {
         method: 'POST',
         credentials: 'include',
-        headers: getBoardHeaders(boardSlug),
+        headers: getAdminHeaders(),
       });
     } catch {
       // ignore network errors on logout
@@ -267,17 +240,17 @@ export function AdminDashboardPage({
         teamBScore: scoreDraft[qk].teamBScore === '' ? null : Number(scoreDraft[qk].teamBScore),
         isFinalized: scoreDraft[qk].isFinalized,
       }));
-      const res = await fetch(apiUrl('/api/admin/scores', boardSlug), {
+      const res = await fetch('/api/admin/scores', {
         method: 'PUT',
         credentials: 'include',
-        headers: getBoardHeaders(boardSlug, { 'Content-Type': 'application/json' }),
+        headers: getAdminHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({ quarters }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Could not update scores.');
       setOverview(data.overview as AdminOverviewResponse);
       syncDraftsFromOverview(data.overview as AdminOverviewResponse);
-      showToast('Quarter scores updated across all boards.');
+      showToast('Quarter scores updated.');
     } catch (err) {
       setErrorBanner(err instanceof Error ? err.message : 'Failed to save scores.');
     } finally {
@@ -289,10 +262,10 @@ export function AdminDashboardPage({
     setLockingNumbers(true);
     setErrorBanner(null);
     try {
-      const res = await fetch(apiUrl('/api/admin/numbers/randomize', boardSlug), {
+      const res = await fetch('/api/admin/numbers/randomize', {
         method: 'POST',
         credentials: 'include',
-        headers: getBoardHeaders(boardSlug),
+        headers: getAdminHeaders(),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Could not lock axis numbers.');
@@ -308,13 +281,18 @@ export function AdminDashboardPage({
 
   async function handleSaveSettings(e: React.FormEvent) {
     e.preventDefault();
+    const cleanedOrganizers = settingsDraft.organizers.map((o) => o.trim()).filter(Boolean);
+    if (cleanedOrganizers.length === 0) {
+      setErrorBanner('Add at least one organizer name.');
+      return;
+    }
     setSavingSettings(true);
     setErrorBanner(null);
     try {
-      const res = await fetch(apiUrl('/api/admin/settings', boardSlug), {
+      const res = await fetch('/api/admin/settings', {
         method: 'PUT',
         credentials: 'include',
-        headers: getBoardHeaders(boardSlug, { 'Content-Type': 'application/json' }),
+        headers: getAdminHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({
           orgName: settingsDraft.orgName,
           orgSubtitle: settingsDraft.orgSubtitle,
@@ -330,8 +308,7 @@ export function AdminDashboardPage({
           potSplitPercent: Number(settingsDraft.potSplitPercent),
           venmoHandle: settingsDraft.venmoHandle,
           venmoUrl: settingsDraft.venmoUrl,
-          contactPrimary: settingsDraft.contactPrimary,
-          contactSecondary: settingsDraft.contactSecondary,
+          organizers: cleanedOrganizers,
           q1Pct: Number(settingsDraft.q1Pct),
           q2Pct: Number(settingsDraft.q2Pct),
           q3Pct: Number(settingsDraft.q3Pct),
@@ -362,10 +339,10 @@ export function AdminDashboardPage({
     setCopiedInviteUrl(false);
 
     try {
-      const res = await fetch(apiUrl('/api/admin/passkeys/invites', boardSlug), {
+      const res = await fetch('/api/admin/passkeys/invites', {
         method: 'POST',
         credentials: 'include',
-        headers: getBoardHeaders(boardSlug, { 'Content-Type': 'application/json' }),
+        headers: getAdminHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({ label: trimmed }),
       });
       const data = await res.json();
@@ -395,14 +372,11 @@ export function AdminDashboardPage({
   async function handleRevokeInvite(id: string) {
     setErrorBanner(null);
     try {
-      const res = await fetch(
-        apiUrl(`/api/admin/passkeys/invites/${encodeURIComponent(id)}`, boardSlug),
-        {
-          method: 'DELETE',
-          credentials: 'include',
-          headers: getBoardHeaders(boardSlug),
-        }
-      );
+      const res = await fetch(`/api/admin/passkeys/invites/${encodeURIComponent(id)}`, {
+        method: 'DELETE',
+        credentials: 'include',
+        headers: getAdminHeaders(),
+      });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Could not revoke invite link.');
       setOverview(data.overview as AdminOverviewResponse);
@@ -415,10 +389,10 @@ export function AdminDashboardPage({
   async function handleDeletePasskey(id: string) {
     setErrorBanner(null);
     try {
-      const res = await fetch(apiUrl(`/api/admin/passkeys/${encodeURIComponent(id)}`, boardSlug), {
+      const res = await fetch(`/api/admin/passkeys/${encodeURIComponent(id)}`, {
         method: 'DELETE',
         credentials: 'include',
-        headers: getBoardHeaders(boardSlug),
+        headers: getAdminHeaders(),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Could not remove passkey.');
@@ -433,10 +407,10 @@ export function AdminDashboardPage({
     setResettingBoard(true);
     setErrorBanner(null);
     try {
-      const res = await fetch(apiUrl('/api/admin/board/reset', boardSlug), {
+      const res = await fetch('/api/admin/board/reset', {
         method: 'POST',
         credentials: 'include',
-        headers: getBoardHeaders(boardSlug),
+        headers: getAdminHeaders(),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Could not reset board.');
@@ -474,8 +448,6 @@ export function AdminDashboardPage({
   if (inviteToken || !authenticated) {
     return (
       <AdminPasskeyGate
-        boardSlug={boardSlug}
-        onSelectPreviewBoard={onSelectPreviewBoard}
         initialInviteToken={inviteToken}
         sessionNotice={sessionNotice}
         onClearInviteToken={() => setInviteToken(null)}
@@ -489,18 +461,16 @@ export function AdminDashboardPage({
     <div className="min-h-screen bg-chalk text-ink flex flex-col">
       {/* Compact Admin Top Bar */}
       <header className="sticky top-0 z-30 bg-field-900 dark:bg-field-950 text-white border-b border-field-950 dark:border-hairline">
-        {isHotshots && <div className="h-[3px] w-full hotshots-sunset-rule" aria-hidden="true" />}
+        <div className="h-[3px] w-full hotshots-sunset-rule" aria-hidden="true" />
         <div className="max-w-7xl mx-auto px-3 sm:px-6 h-12 sm:h-14 flex items-center justify-between gap-3">
           <div className="inline-flex items-center gap-2 font-display text-lg sm:text-2xl font-bold tracking-tight whitespace-nowrap shrink-0">
-            {isHotshots && (
-              <img
-                src={HOTSHOTS_BRAND_ASSETS.orbitSunsetCream}
-                alt=""
-                aria-hidden="true"
-                referrerPolicy="no-referrer"
-                className="w-7 h-7 object-contain shrink-0"
-              />
-            )}
+            <img
+              src={HOTSHOTS_BRAND_ASSETS.orbitSunsetCream}
+              alt=""
+              aria-hidden="true"
+              referrerPolicy="no-referrer"
+              className="w-7 h-7 object-contain shrink-0"
+            />
             <span>{overview?.config.orgName ? `${overview.config.orgName} Admin` : 'Admin'}</span>
           </div>
 
@@ -555,39 +525,12 @@ export function AdminDashboardPage({
           </div>
         ) : overview ? (
           <>
-            {/* Compact Context Line (+ Preview Switcher on preview hosts only) */}
+            {/* Compact Context Line */}
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-ink-muted px-0.5">
               <span>
                 <strong className="text-ink">{passkeyLabel}</strong> · {overview.config.teamAName} vs.{' '}
                 {overview.config.teamBName}
               </span>
-
-              {overview.previewBoards && overview.previewBoards.length > 1 && (
-                <div
-                  role="group"
-                  aria-label="Switch team admin preview"
-                  className="inline-flex items-center gap-1 p-0.5 rounded-lg bg-surface border border-hairline"
-                >
-                  {overview.previewBoards.map((org) => {
-                    const isActive = org.id === overview.config.orgId;
-                    return (
-                      <button
-                        key={org.id}
-                        type="button"
-                        onClick={() => onSelectPreviewBoard(org.subdomain)}
-                        aria-pressed={isActive}
-                        className={`min-h-[30px] px-2.5 py-0.5 rounded-md text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
-                          isActive
-                            ? 'bg-field-800 dark:bg-field-700 text-white'
-                            : 'text-ink-muted hover:text-ink'
-                        }`}
-                      >
-                        {org.name}
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
             </div>
 
             {/* Compact Single-Row 4-Metric Financial Strip */}
@@ -662,7 +605,6 @@ export function AdminDashboardPage({
             {activeTab === 'purchase' && (
               <AdminPurchaseForm
                 overview={overview}
-                boardSlug={boardSlug}
                 onSuccess={(updated, message) => {
                   setOverview(updated);
                   syncDraftsFromOverview(updated);
@@ -683,7 +625,7 @@ export function AdminDashboardPage({
                       Quarter Scores
                     </h2>
                     <p className="text-xs text-ink-muted mt-0.5">
-                      Shared across all team boards. Winners recalculate automatically.
+                      Quarter winners recalculate automatically when scores are saved.
                     </p>
                   </div>
 
@@ -1076,32 +1018,65 @@ export function AdminDashboardPage({
                       />
                     </div>
 
-                    <div>
-                      <label className="block text-xs font-medium text-ink-muted mb-1">
-                        Primary Contact
-                      </label>
-                      <input
-                        type="text"
-                        value={settingsDraft.contactPrimary}
-                        onChange={(e) =>
-                          setSettingsDraft((s) => ({ ...s, contactPrimary: e.target.value }))
-                        }
-                        className="w-full h-11 px-3 rounded-lg border border-hairline bg-surface text-base sm:text-sm text-ink focus:border-field-800 dark:focus:border-gold-400 focus:outline-none"
-                      />
-                    </div>
+                    <div className="sm:col-span-2 space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <label className="text-xs font-medium text-ink-muted">
+                          Organizers ({settingsDraft.organizers.length})
+                        </label>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setSettingsDraft((s) => ({
+                              ...s,
+                              organizers: [...s.organizers, ''],
+                            }))
+                          }
+                          disabled={settingsDraft.organizers.length >= 20}
+                          className="min-h-[32px] px-2.5 py-1 rounded-lg border border-hairline bg-chalk hover:bg-field-50 dark:hover:bg-field-900/40 text-xs font-semibold text-field-800 dark:text-field-300 disabled:opacity-50 inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+                          <span>Add Organizer</span>
+                        </button>
+                      </div>
 
-                    <div>
-                      <label className="block text-xs font-medium text-ink-muted mb-1">
-                        Secondary Contact
-                      </label>
-                      <input
-                        type="text"
-                        value={settingsDraft.contactSecondary}
-                        onChange={(e) =>
-                          setSettingsDraft((s) => ({ ...s, contactSecondary: e.target.value }))
-                        }
-                        className="w-full h-11 px-3 rounded-lg border border-hairline bg-surface text-base sm:text-sm text-ink focus:border-field-800 dark:focus:border-gold-400 focus:outline-none"
-                      />
+                      <div className="space-y-2">
+                        {settingsDraft.organizers.map((organizerName, idx) => (
+                          <div key={`organizer-${idx}`} className="flex items-center gap-2">
+                            <input
+                              type="text"
+                              value={organizerName}
+                              maxLength={60}
+                              placeholder={`Organizer ${idx + 1} name`}
+                              aria-label={`Organizer ${idx + 1} name`}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                setSettingsDraft((s) => ({
+                                  ...s,
+                                  organizers: s.organizers.map((item, i) =>
+                                    i === idx ? val : item
+                                  ),
+                                }));
+                              }}
+                              className="flex-1 min-w-0 h-11 px-3 rounded-lg border border-hairline bg-surface text-base sm:text-sm text-ink placeholder:text-ink-muted/65 focus:border-field-800 dark:focus:border-gold-400 focus:outline-none"
+                            />
+                            {settingsDraft.organizers.length > 1 && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setSettingsDraft((s) => ({
+                                    ...s,
+                                    organizers: s.organizers.filter((_, i) => i !== idx),
+                                  }))
+                                }
+                                aria-label={`Remove organizer ${organizerName || idx + 1}`}
+                                className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-lg border border-hairline bg-surface text-ink-muted hover:text-red-700 dark:hover:text-red-300 hover:bg-red-50 dark:hover:bg-red-950/50 transition-colors shrink-0 cursor-pointer"
+                              >
+                                <X className="w-4 h-4" aria-hidden="true" />
+                              </button>
+                            )}
+                          </div>
+                        ))}
+                      </div>
                     </div>
                   </div>
 
@@ -1177,11 +1152,11 @@ export function AdminDashboardPage({
                     </summary>
 
                     <div className="px-3.5 pb-4 pt-2 border-t border-hairline space-y-4">
-                      {/* Shared Matchup */}
+                      {/* Matchup */}
                       <div className="grid grid-cols-2 gap-2.5">
                         <div>
                           <label className="block text-xs font-medium text-ink-muted mb-1">
-                            Team A (Shared)
+                            Team A (Columns)
                           </label>
                           <input
                             type="text"
@@ -1194,7 +1169,7 @@ export function AdminDashboardPage({
                         </div>
                         <div>
                           <label className="block text-xs font-medium text-ink-muted mb-1">
-                            Team B (Shared)
+                            Team B (Rows)
                           </label>
                           <input
                             type="text"
@@ -1453,7 +1428,7 @@ export function AdminDashboardPage({
 
                     <div className="px-4 pb-4 pt-2 border-t border-hairline space-y-3">
                       <p className="text-xs text-ink-muted leading-relaxed">
-                        Clears all squares, supporters, transactions, and axis numbers for {overview.config.orgName}. Shared quarter scores and other teams remain untouched.
+                        Clears all squares, supporters, transactions, and axis numbers for {overview.config.orgName}. Quarter scores remain untouched.
                       </p>
                       {!confirmResetBoard ? (
                         <button

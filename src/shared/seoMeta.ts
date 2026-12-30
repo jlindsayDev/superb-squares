@@ -1,8 +1,6 @@
 export interface ShareMetaContext {
   origin: string;
   pathname: string;
-  hostname: string;
-  boardParam?: string | null;
 }
 
 function escapeHtmlAttr(value: string): string {
@@ -16,7 +14,7 @@ function escapeHtmlAttr(value: string): string {
 /**
  * Rewrites HTML social share metadata so link unfurlers (iMessage, Slack,
  * WhatsApp, Discord, X, Facebook) always receive absolute HTTPS og:image /
- * twitter:image / og:url URLs and team-appropriate titles per subdomain.
+ * twitter:image / og:url URLs.
  */
 export function injectShareMetaTags(html: string, ctx: ShareMetaContext): string {
   const cleanOrigin = ctx.origin.replace(/\/+$/, '');
@@ -24,17 +22,10 @@ export function injectShareMetaTags(html: string, ctx: ShareMetaContext): string
   const canonicalUrl = `${cleanOrigin}${cleanPath}`;
   const shareImageUrl = `${cleanOrigin}/og-hotshots.png`;
 
-  const host = (ctx.hostname || '').toLowerCase();
-  const board = (ctx.boardParam || '').toLowerCase();
-  const isBobcatsSubdomain = board === 'bobcats' || host.startsWith('bobcats.');
-
-  const title = isBobcatsSubdomain
-    ? 'Bobcats – Super Bowl Squares Fundraiser'
-    : 'Palm Springs Hotshots – Super Bowl Squares';
-  const siteName = isBobcatsSubdomain ? 'Bobcats' : 'Palm Springs Hotshots';
-  const description = isBobcatsSubdomain
-    ? 'Free-entry Super Bowl Squares community board with fixed team prizes and optional Bobcats fundraiser. No purchase necessary.'
-    : 'Free-entry Super Bowl Squares community board with fixed team prizes and optional Palm Springs Hotshots fundraiser. No purchase necessary.';
+  const title = 'Palm Springs Hotshots – Super Bowl Squares';
+  const siteName = 'Palm Springs Hotshots';
+  const description =
+    'Free-entry Super Bowl Squares community board with fixed team prizes and optional Palm Springs Hotshots fundraiser. No purchase necessary.';
 
   let out = html;
 
@@ -72,7 +63,6 @@ export function injectShareMetaTags(html: string, ctx: ShareMetaContext): string
     `<meta name="twitter:image" content="${escapeHtmlAttr(shareImageUrl)}" />`
   );
 
-  // Inject og:url and canonical link right before </head> if not already present
   const dynamicTags = [
     `    <link rel="canonical" href="${escapeHtmlAttr(canonicalUrl)}" />`,
     `    <meta property="og:url" content="${escapeHtmlAttr(canonicalUrl)}" />`,

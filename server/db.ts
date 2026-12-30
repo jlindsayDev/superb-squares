@@ -7,7 +7,6 @@ import type {
   AdminOverviewResponse,
   BoardConfig,
   BoardStats,
-  OrganizationSummary,
   PasskeyRecord,
   PublicBoardResponse,
   PurchaseMode,
@@ -23,7 +22,7 @@ import {
   DEFAULT_CUSTOM_PICK_LABEL,
   DEFAULT_ORG_SEEDS,
   DEFAULT_ORG_SLUG,
-  normalizeOrgSlug,
+  parseOrganizersList,
 } from '../src/shared/orgs.ts';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -195,6 +194,19 @@ if (tableExists('organizations') && !columnExists('organizations', 'fixed_prize_
   `);
 }
 
+// One-time auto-upgrade for variable organizers_json list
+if (tableExists('organizations') && !columnExists('organizations', 'organizers_json')) {
+  db.exec(`ALTER TABLE organizations ADD COLUMN organizers_json TEXT;`);
+  const existingOrgs = db
+    .prepare('SELECT id, contact_primary, contact_secondary FROM organizations')
+    .all() as Array<{ id: string; contact_primary: string; contact_secondary: string }>;
+  const updateOrg = db.prepare('UPDATE organizations SET organizers_json = ? WHERE id = ?');
+  for (const row of existingOrgs) {
+    const list = parseOrganizersList(null, row.contact_primary, row.contact_secondary);
+    updateOrg.run(JSON.stringify(list), row.id);
+  }
+}
+
 function ensureSquaresForOrg(orgId: string): void {
   const countRow = db
     .prepare('SELECT COUNT(*) as cnt FROM squares WHERE org_id = ?')
@@ -228,9 +240,9 @@ function ensureBaseRows(): void {
       id, subdomain, name, subtitle, short_mark, fundraiser_note,
       square_price_cents, custom_pick_enabled, custom_pick_label, america_mode_price_cents,
       pot_split_percent, fixed_prize_pool_cents, numbers_locked, col_numbers_json, row_numbers_json,
-      venmo_handle, venmo_url, contact_primary, contact_secondary,
+      venmo_handle, venmo_url, contact_primary, contact_secondary, organizers_json,
       q1_pct, q2_pct, q3_pct, q4_pct
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, NULL, NULL, ?, ?, ?, ?, ?, ?, ?, ?)
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, NULL, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
 
   for (const seed of DEFAULT_ORG_SEEDS) {
@@ -249,8 +261,9 @@ function ensureBaseRows(): void {
       seed.fixedPrizePoolCents,
       seed.venmoHandle,
       seed.venmoUrl,
-      seed.contactPrimary,
-      seed.contactSecondary,
+      seed.organizers[0] ?? '',
+      seed.organizers[1] ?? '',
+      JSON.stringify(seed.organizers),
       seed.q1Pct,
       seed.q2Pct,
       seed.q3Pct,
@@ -275,174 +288,7 @@ function ensureBaseRows(): void {
   }
 }
 
-function seedStarterFundraiserIfEmpty(): void {
-  const txCount = (
-    db.prepare("SELECT COUNT(*) as cnt FROM transactions WHERE org_id = 'bobcats'").get() as {
-      cnt: number;
-    }
-  ).cnt;
-  const supCount = (
-    db.prepare("SELECT COUNT(*) as cnt FROM supporters WHERE org_id = 'bobcats'").get() as {
-      cnt: number;
-    }
-  ).cnt;
-  if (txCount > 0 || supCount > 0) return;
-
-  const starterPurchases: Array<{
-    name: string;
-    contact: string;
-    mode: PurchaseMode;
-    squares: Array<[number, number]>;
-    amountCents: number;
-    method: string;
-    notes: string;
-    minutesAgo: number;
-  }> = [
-    {
-      name: 'Mike Reynolds',
-      contact: 'mike.reynolds@example.com',
-      mode: 'standard',
-      squares: [[0, 2], [3, 7], [6, 1], [8, 5], [2, 9]],
-      amountCents: 10000,
-      method: 'Venmo',
-      notes: 'Go Bobcats! 5 squares',
-      minutesAgo: 420,
-    },
-    {
-      name: 'Sarah Jenkins',
-      contact: '555-0142',
-      mode: 'america_mode',
-      squares: [[4, 4]],
-      amountCents: 10000,
-      method: 'Venmo',
-      notes: 'America Mode pick — Kansas City _4 / Philadelphia _0!',
-      minutesAgo: 380,
-    },
-    {
-      name: 'Coach Greg Miller',
-      contact: '555-0188',
-      mode: 'standard',
-      squares: [[1, 1], [5, 8], [9, 3], [7, 0]],
-      amountCents: 10000,
-      method: 'Cash',
-      notes: '4 squares + $20 extra for new softballs',
-      minutesAgo: 310,
-    },
-    {
-      name: 'Carlos Vega',
-      contact: '@carlosvega',
-      mode: 'standard',
-      squares: [[0, 7], [2, 3], [4, 9]],
-      amountCents: 6000,
-      method: 'Venmo',
-      notes: '3 random squares',
-      minutesAgo: 260,
-    },
-    {
-      name: 'Hannah Brooks',
-      contact: 'hannah.b@example.com',
-      mode: 'america_mode',
-      squares: [[7, 7]],
-      amountCents: 12000,
-      method: 'Venmo',
-      notes: 'Lucky 7-7 America Mode!',
-      minutesAgo: 215,
-    },
-    {
-      name: 'Tyler & Kim Shaw',
-      contact: '555-0194',
-      mode: 'standard',
-      squares: [[1, 6], [5, 2], [8, 8], [3, 0]],
-      amountCents: 8000,
-      method: 'Venmo',
-      notes: '4 squares',
-      minutesAgo: 170,
-    },
-    {
-      name: 'Devon Patel',
-      contact: '@devonp',
-      mode: 'standard',
-      squares: [[2, 5], [6, 6]],
-      amountCents: 4000,
-      method: 'Cash',
-      notes: 'Paid Doug at practice',
-      minutesAgo: 115,
-    },
-    {
-      name: 'Rachel Okafor',
-      contact: '555-0167',
-      mode: 'standard',
-      squares: [[9, 9], [4, 0], [0, 5]],
-      amountCents: 6000,
-      method: 'Venmo',
-      notes: '3 squares for the team',
-      minutesAgo: 65,
-    },
-  ];
-
-  const insertSupporter = db.prepare(
-    'INSERT INTO supporters (org_id, name, contact) VALUES (?, ?, ?)'
-  );
-  const insertTx = db.prepare(`
-    INSERT INTO transactions (
-      org_id, supporter_id, purchase_mode, square_count, amount_paid_cents,
-      pot_cents, organizer_cents, payment_method, notes, created_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now', ?))
-  `);
-  const updateSquare = db.prepare(`
-    UPDATE squares
-    SET supporter_id = ?, transaction_id = ?, purchase_mode = ?, assigned_at = datetime('now', ?)
-    WHERE org_id = ? AND row_index = ? AND col_index = ?
-  `);
-
-  const seed = db.transaction(() => {
-    for (const item of starterPurchases) {
-      const supRes = insertSupporter.run('bobcats', item.name, item.contact);
-      const supporterId = Number(supRes.lastInsertRowid);
-      const squareCount = item.squares.length;
-      const potCents =
-        item.mode === 'america_mode'
-          ? 0
-          : Math.min(item.amountCents, Math.round(squareCount * 2000 * 0.5));
-      const organizerCents = item.amountCents - potCents;
-      const offset = `-${item.minutesAgo} minutes`;
-
-      const txRes = insertTx.run(
-        'bobcats',
-        supporterId,
-        item.mode,
-        squareCount,
-        item.amountCents,
-        potCents,
-        organizerCents,
-        item.method,
-        item.notes,
-        offset
-      );
-      const txId = Number(txRes.lastInsertRowid);
-
-      for (const [r, c] of item.squares) {
-        updateSquare.run(supporterId, txId, item.mode, offset, 'bobcats', r, c);
-      }
-    }
-
-    const initialCols: (number | null)[] = Array(10).fill(null);
-    const initialRows: (number | null)[] = Array(10).fill(null);
-    initialCols[4] = 4;
-    initialRows[4] = 0;
-    initialCols[7] = 7;
-    initialRows[7] = 7;
-    db.prepare(`
-      UPDATE organizations
-      SET col_numbers_json = ?, row_numbers_json = ?, updated_at = datetime('now')
-      WHERE id = 'bobcats'
-    `).run(JSON.stringify(initialCols), JSON.stringify(initialRows));
-  });
-  seed();
-}
-
 ensureBaseRows();
-seedStarterFundraiserIfEmpty();
 
 interface RawOrgRow {
   id: string;
@@ -464,6 +310,7 @@ interface RawOrgRow {
   venmo_url: string;
   contact_primary: string;
   contact_secondary: string;
+  organizers_json: string | null;
   q1_pct: number;
   q2_pct: number;
   q3_pct: number;
@@ -473,33 +320,6 @@ interface RawOrgRow {
 interface RawGameStateRow {
   team_a_name: string;
   team_b_name: string;
-}
-
-export function listOrganizations(): OrganizationSummary[] {
-  const rows = db
-    .prepare('SELECT id, subdomain, name, short_mark FROM organizations ORDER BY created_at ASC, id ASC')
-    .all() as Array<{ id: string; subdomain: string; name: string; short_mark: string }>;
-  return rows.map((r) => ({
-    id: r.id,
-    subdomain: r.subdomain,
-    name: r.name,
-    shortMark: r.short_mark,
-  }));
-}
-
-export function findOrganizationBySubdomain(subdomain: string): OrganizationSummary | null {
-  const slug = normalizeOrgSlug(subdomain);
-  if (!slug) return null;
-  const row = db
-    .prepare('SELECT id, subdomain, name, short_mark FROM organizations WHERE subdomain = ? OR id = ?')
-    .get(slug, slug) as { id: string; subdomain: string; name: string; short_mark: string } | undefined;
-  if (!row) return null;
-  return {
-    id: row.id,
-    subdomain: row.subdomain,
-    name: row.name,
-    shortMark: row.short_mark,
-  };
 }
 
 export function getBoardConfig(orgId: string = DEFAULT_ORG_SLUG): BoardConfig {
@@ -533,8 +353,7 @@ export function getBoardConfig(orgId: string = DEFAULT_ORG_SLUG): BoardConfig {
     rowNumbers: parseAxisNumbersJson(row.row_numbers_json),
     venmoHandle: row.venmo_handle,
     venmoUrl: row.venmo_url,
-    contactPrimary: row.contact_primary,
-    contactSecondary: row.contact_secondary,
+    organizers: parseOrganizersList(row.organizers_json, row.contact_primary, row.contact_secondary),
     q1Pct: row.q1_pct,
     q2Pct: row.q2_pct,
     q3Pct: row.q3_pct,
@@ -542,10 +361,7 @@ export function getBoardConfig(orgId: string = DEFAULT_ORG_SLUG): BoardConfig {
   };
 }
 
-export function getPublicBoard(
-  orgId: string,
-  includePreviewBoards = false
-): PublicBoardResponse {
+export function getPublicBoard(orgId: string = DEFAULT_ORG_SLUG): PublicBoardResponse {
   ensureSquaresForOrg(orgId);
   const config = getBoardConfig(orgId);
 
@@ -731,15 +547,11 @@ export function getPublicBoard(
     squares,
     quarters,
     topSupporters,
-    ...(includePreviewBoards ? { previewBoards: listOrganizations() } : {}),
   };
 }
 
-export function getAdminOverview(
-  orgId: string,
-  includePreviewBoards = false
-): AdminOverviewResponse {
-  const board = getPublicBoard(orgId, includePreviewBoards);
+export function getAdminOverview(orgId: string = DEFAULT_ORG_SLUG): AdminOverviewResponse {
+  const board = getPublicBoard(orgId);
 
   const rawSupporters = db
     .prepare(`
