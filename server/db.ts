@@ -181,16 +181,25 @@ migrateLegacySingleOrgIfNeeded();
 const schemaSql = fs.readFileSync(path.join(__dirname, 'schema.sql'), 'utf-8');
 db.exec(schemaSql);
 
-// One-time auto-upgrade for California free-entry opportunity board + fixed sponsor/team prize pool
+// One-time auto-upgrade for legacy fixed_prize_pool_cents column
 if (tableExists('organizations') && !columnExists('organizations', 'fixed_prize_pool_cents')) {
   db.exec(`
-    ALTER TABLE organizations ADD COLUMN fixed_prize_pool_cents INTEGER NOT NULL DEFAULT 20000;
+    ALTER TABLE organizations ADD COLUMN fixed_prize_pool_cents INTEGER NOT NULL DEFAULT 0;
     UPDATE organizations
     SET
-      pot_split_percent = 0,
+      pot_split_percent = 10,
       custom_pick_enabled = 0,
-      fixed_prize_pool_cents = 20000,
+      fixed_prize_pool_cents = 0,
       updated_at = datetime('now');
+  `);
+}
+
+// One-time migration from fixed prize pool to percentage-based prize pool (default 10% prizes / 90% team)
+if (tableExists('organizations') && columnExists('organizations', 'fixed_prize_pool_cents')) {
+  db.exec(`
+    UPDATE organizations
+    SET pot_split_percent = 10, fixed_prize_pool_cents = 0, updated_at = datetime('now')
+    WHERE fixed_prize_pool_cents > 0 AND pot_split_percent = 0;
   `);
 }
 
@@ -258,7 +267,7 @@ function ensureBaseRows(): void {
       seed.customPickLabel,
       seed.americaModePriceCents,
       seed.potSplitPercent,
-      seed.fixedPrizePoolCents,
+      0,
       seed.venmoHandle,
       seed.venmoUrl,
       seed.organizers[0] ?? '',
@@ -347,7 +356,6 @@ export function getBoardConfig(orgId: string = DEFAULT_ORG_SLUG): BoardConfig {
     squarePriceCents: row.square_price_cents,
     americaModePriceCents: row.america_mode_price_cents,
     potSplitPercent: row.pot_split_percent,
-    fixedPrizePoolCents: row.fixed_prize_pool_cents ?? 0,
     numbersLocked: row.numbers_locked === 1,
     colNumbers: parseAxisNumbersJson(row.col_numbers_json),
     rowNumbers: parseAxisNumbersJson(row.row_numbers_json),
@@ -419,8 +427,8 @@ export function getPublicBoard(orgId: string = DEFAULT_ORG_SLUG): PublicBoardRes
     }
   }
 
-  const effectivePrizePotCents =
-    config.fixedPrizePoolCents > 0 ? config.fixedPrizePoolCents : totalsRow.total_pot;
+  const prizePotCents = Math.round((totalsRow.total_collected * config.potSplitPercent) / 100);
+  const organizerNetCents = totalsRow.total_collected - prizePotCents;
 
   const stats: BoardStats = {
     totalSquares: 100,
@@ -429,8 +437,8 @@ export function getPublicBoard(orgId: string = DEFAULT_ORG_SLUG): PublicBoardRes
     standardSquaresSold,
     americaModeSquaresSold,
     totalCollectedCents: totalsRow.total_collected,
-    prizePotCents: effectivePrizePotCents,
-    organizerNetCents: totalsRow.total_organizer,
+    prizePotCents,
+    organizerNetCents,
   };
 
   const pctByQuarter: Record<QuarterKey, number> = {

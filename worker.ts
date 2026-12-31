@@ -469,16 +469,24 @@ async function ensureDatabaseReady(db: D1Database): Promise<void> {
 
   if (!(await d1ColumnExists(db, 'organizations', 'fixed_prize_pool_cents'))) {
     await db.batch([
-      db.prepare('ALTER TABLE organizations ADD COLUMN fixed_prize_pool_cents INTEGER NOT NULL DEFAULT 20000'),
+      db.prepare('ALTER TABLE organizations ADD COLUMN fixed_prize_pool_cents INTEGER NOT NULL DEFAULT 0'),
       db.prepare(`
         UPDATE organizations
         SET
-          pot_split_percent = 0,
+          pot_split_percent = 10,
           custom_pick_enabled = 0,
-          fixed_prize_pool_cents = 20000,
+          fixed_prize_pool_cents = 0,
           updated_at = datetime('now')
       `),
     ]);
+  } else {
+    await db
+      .prepare(`
+        UPDATE organizations
+        SET pot_split_percent = 10, fixed_prize_pool_cents = 0, updated_at = datetime('now')
+        WHERE fixed_prize_pool_cents > 0 AND pot_split_percent = 0
+      `)
+      .run();
   }
 
   if (!(await d1ColumnExists(db, 'organizations', 'organizers_json'))) {
@@ -540,7 +548,7 @@ async function ensureDatabaseReady(db: D1Database): Promise<void> {
           seed.customPickLabel,
           seed.americaModePriceCents,
           seed.potSplitPercent,
-          seed.fixedPrizePoolCents,
+          0,
           seed.venmoHandle,
           seed.venmoUrl,
           JSON.stringify(seed.organizers),
@@ -631,7 +639,6 @@ async function getBoardConfig(db: D1Database, orgId: string = ORG_ID): Promise<B
     squarePriceCents: row.square_price_cents,
     americaModePriceCents: row.america_mode_price_cents,
     potSplitPercent: row.pot_split_percent,
-    fixedPrizePoolCents: row.fixed_prize_pool_cents ?? 0,
     numbersLocked: row.numbers_locked === 1,
     colNumbers: parseAxisNumbersJson(row.col_numbers_json),
     rowNumbers: parseAxisNumbersJson(row.row_numbers_json),
@@ -735,8 +742,8 @@ async function getPublicBoard(
     }
   }
 
-  const effectivePrizePotCents =
-    config.fixedPrizePoolCents > 0 ? config.fixedPrizePoolCents : totals.total_pot;
+  const prizePotCents = Math.round((totals.total_collected * config.potSplitPercent) / 100);
+  const organizerNetCents = totals.total_collected - prizePotCents;
 
   const stats: BoardStats = {
     totalSquares: 100,
@@ -745,8 +752,8 @@ async function getPublicBoard(
     standardSquaresSold,
     americaModeSquaresSold,
     totalCollectedCents: totals.total_collected,
-    prizePotCents: effectivePrizePotCents,
-    organizerNetCents: totals.total_organizer,
+    prizePotCents,
+    organizerNetCents,
   };
 
   const pctByQuarter: Record<QuarterKey, number> = {
@@ -1777,12 +1784,7 @@ async function handleApiRequest(request: Request, env: Env): Promise<Response> {
         resolvedSupporterId = Number(ins.meta.last_row_id);
       }
 
-      let potCents = 0;
-      if (purchaseMode === 'standard') {
-        const baseValueCents = chosenSquares.length * config.squarePriceCents;
-        const rawPotCents = Math.round((baseValueCents * config.potSplitPercent) / 100);
-        potCents = Math.min(amountPaidCents, rawPotCents);
-      }
+      const potCents = Math.round((amountPaidCents * config.potSplitPercent) / 100);
       const organizerCents = amountPaidCents - potCents;
 
       const txRes = await db
@@ -2082,10 +2084,6 @@ async function handleApiRequest(request: Request, env: Env): Promise<Response> {
       const squarePriceCents = Math.round(Number(b.squarePriceDollars) * 100);
       const americaModePriceCents = Math.round(Number(b.americaModePriceDollars) * 100);
       const potSplitPercent = Math.round(Number(b.potSplitPercent));
-      const fixedPrizePoolCents =
-        b.fixedPrizePoolDollars !== undefined
-          ? Math.round(Number(b.fixedPrizePoolDollars) * 100)
-          : existing.fixedPrizePoolCents;
       const venmoHandle = typeof b.venmoHandle === 'string' ? b.venmoHandle.trim().slice(0, 50) : '';
       const venmoUrl = typeof b.venmoUrl === 'string' ? b.venmoUrl.trim().slice(0, 200) : '';
       const organizers = Array.isArray(b.organizers)
@@ -2101,9 +2099,6 @@ async function handleApiRequest(request: Request, env: Env): Promise<Response> {
       }
       if (!Number.isFinite(squarePriceCents) || squarePriceCents < 0) {
         return json({ error: 'Suggested donation must be $0 or more.' }, 400);
-      }
-      if (!Number.isFinite(fixedPrizePoolCents) || fixedPrizePoolCents < 0) {
-        return json({ error: 'Fixed prize pool must be $0 or more.' }, 400);
       }
       if (
         customPickEnabled &&
@@ -2179,7 +2174,7 @@ async function handleApiRequest(request: Request, env: Env): Promise<Response> {
             squarePriceCents,
             safeCustomPickPriceCents,
             potSplitPercent,
-            fixedPrizePoolCents,
+            0,
             venmoHandle,
             venmoUrl,
             JSON.stringify(organizers),

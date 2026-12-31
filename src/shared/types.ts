@@ -16,7 +16,6 @@ export interface BoardConfig {
   squarePriceCents: number;
   americaModePriceCents: number;
   potSplitPercent: number;
-  fixedPrizePoolCents: number;
   numbersLocked: boolean;
   colNumbers: (number | null)[] | null;
   rowNumbers: (number | null)[] | null;

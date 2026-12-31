@@ -933,12 +933,7 @@ async function startServer(): Promise<void> {
           chosenSquares = cryptoShuffle(openSquares).slice(0, requestedSquareCount);
         }
 
-        let potCents = 0;
-        if (purchaseMode === 'standard') {
-          const baseValueCents = chosenSquares.length * currentConfig.squarePriceCents;
-          const rawPotCents = Math.round((baseValueCents * currentConfig.potSplitPercent) / 100);
-          potCents = Math.min(amountPaidCents, rawPotCents);
-        }
+        const potCents = Math.round((amountPaidCents * currentConfig.potSplitPercent) / 100);
         const organizerCents = amountPaidCents - potCents;
 
         const txRes = db
@@ -1187,10 +1182,6 @@ async function startServer(): Promise<void> {
       const squarePriceCents = Math.round(Number(b.squarePriceDollars) * 100);
       const americaModePriceCents = Math.round(Number(b.americaModePriceDollars) * 100);
       const potSplitPercent = Math.round(Number(b.potSplitPercent));
-      const fixedPrizePoolCents =
-        b.fixedPrizePoolDollars !== undefined
-          ? Math.round(Number(b.fixedPrizePoolDollars) * 100)
-          : existing.fixedPrizePoolCents;
       const venmoHandle = typeof b.venmoHandle === 'string' ? b.venmoHandle.trim().slice(0, 50) : '';
       const venmoUrl = typeof b.venmoUrl === 'string' ? b.venmoUrl.trim().slice(0, 200) : '';
       const organizers = Array.isArray(b.organizers)
@@ -1207,10 +1198,6 @@ async function startServer(): Promise<void> {
       }
       if (!Number.isFinite(squarePriceCents) || squarePriceCents < 0) {
         res.status(400).json({ error: 'Suggested donation must be $0 or more.' });
-        return;
-      }
-      if (!Number.isFinite(fixedPrizePoolCents) || fixedPrizePoolCents < 0) {
-        res.status(400).json({ error: 'Fixed prize pool must be $0 or more.' });
         return;
       }
       if (
@@ -1288,7 +1275,7 @@ async function startServer(): Promise<void> {
           squarePriceCents,
           safeCustomPickPriceCents,
           potSplitPercent,
-          fixedPrizePoolCents,
+          0,
           venmoHandle,
           venmoUrl,
           JSON.stringify(organizers),

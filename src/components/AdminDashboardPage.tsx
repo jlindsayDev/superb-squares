@@ -97,8 +97,7 @@ export function AdminDashboardPage({ onNavigateHome }: AdminDashboardPageProps) 
     teamBName: '',
     squarePriceDollars: '20',
     americaModePriceDollars: '100',
-    fixedPrizePoolDollars: '200',
-    potSplitPercent: '0',
+    potSplitPercent: '10',
     venmoHandle: '',
     venmoUrl: '',
     organizers: ['Mikey', 'Ivory', 'Josh'] as string[],
@@ -155,7 +154,6 @@ export function AdminDashboardPage({ onNavigateHome }: AdminDashboardPageProps) 
       teamBName: data.config.teamBName,
       squarePriceDollars: String(data.config.squarePriceCents / 100),
       americaModePriceDollars: String(data.config.americaModePriceCents / 100),
-      fixedPrizePoolDollars: String(data.config.fixedPrizePoolCents / 100),
       potSplitPercent: String(data.config.potSplitPercent),
       venmoHandle: data.config.venmoHandle,
       venmoUrl: data.config.venmoUrl,
@@ -304,7 +302,6 @@ export function AdminDashboardPage({ onNavigateHome }: AdminDashboardPageProps) 
           teamBName: settingsDraft.teamBName,
           squarePriceDollars: Number(settingsDraft.squarePriceDollars),
           americaModePriceDollars: Number(settingsDraft.americaModePriceDollars),
-          fixedPrizePoolDollars: Number(settingsDraft.fixedPrizePoolDollars),
           potSplitPercent: Number(settingsDraft.potSplitPercent),
           venmoHandle: settingsDraft.venmoHandle,
           venmoUrl: settingsDraft.venmoUrl,
@@ -547,7 +544,7 @@ export function AdminDashboardPage({ onNavigateHome }: AdminDashboardPageProps) 
 
               <div className="bg-surface px-2.5 py-2 sm:px-4 sm:py-2.5">
                 <div className="text-[11px] text-ink-muted truncate">
-                  {overview.config.fixedPrizePoolCents > 0 ? 'Fixed Prizes' : 'Prize Pot'}
+                  Prize Pool ({overview.config.potSplitPercent}%)
                 </div>
                 <div className="font-mono text-sm sm:text-xl font-bold text-field-800 dark:text-field-300 tabular-nums mt-0.5">
                   {formatDollars(overview.stats.prizePotCents)}
@@ -555,7 +552,9 @@ export function AdminDashboardPage({ onNavigateHome }: AdminDashboardPageProps) 
               </div>
 
               <div className="bg-surface px-2.5 py-2 sm:px-4 sm:py-2.5">
-                <div className="text-[11px] text-ink-muted truncate">{overview.config.orgName}</div>
+                <div className="text-[11px] text-ink-muted truncate">
+                  {overview.config.orgName} ({100 - overview.config.potSplitPercent}%)
+                </div>
                 <div className="font-mono text-sm sm:text-xl font-bold text-gold-600 dark:text-gold-400 tabular-nums mt-0.5">
                   {formatDollars(overview.stats.organizerNetCents)}
                 </div>
@@ -955,20 +954,27 @@ export function AdminDashboardPage({ onNavigateHome }: AdminDashboardPageProps) 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
                       <label className="block text-xs font-medium text-ink-muted mb-1">
-                        Fixed Prize Pool ($)
+                        Prize Pool (%)
                       </label>
                       <input
                         type="text"
-                        inputMode="decimal"
-                        value={settingsDraft.fixedPrizePoolDollars}
+                        inputMode="numeric"
+                        pattern="[0-9]*"
+                        value={settingsDraft.potSplitPercent}
                         onChange={(e) =>
                           setSettingsDraft((s) => ({
                             ...s,
-                            fixedPrizePoolDollars: sanitizeDecimalInput(e.target.value),
+                            potSplitPercent: sanitizeIntegerInput(e.target.value, 3),
                           }))
                         }
                         className="w-full h-11 px-3 rounded-lg border border-hairline bg-surface font-mono text-base sm:text-sm text-ink tabular-nums focus:border-field-800 dark:focus:border-gold-400 focus:outline-none"
                       />
+                      <p className="text-[11px] text-ink-muted mt-1 leading-snug">
+                        {(() => {
+                          const pct = Math.max(0, Math.min(100, Number(settingsDraft.potSplitPercent) || 0));
+                          return `Prizes: ${pct}% · ${overview.config.orgName}: ${100 - pct}% (CA charitable raffle max is 10%)`;
+                        })()}
+                      </p>
                     </div>
 
                     <div>
@@ -1182,30 +1188,8 @@ export function AdminDashboardPage({ onNavigateHome }: AdminDashboardPageProps) 
                         </div>
                       </div>
 
-                      {/* Pot Split + Quarter Payouts */}
+                      {/* Quarter Payouts */}
                       <div className="space-y-2.5">
-                        <div>
-                          <label className="block text-xs font-medium text-ink-muted mb-1">
-                            Donation Pot Split (%)
-                          </label>
-                          <input
-                            type="text"
-                            inputMode="numeric"
-                            pattern="[0-9]*"
-                            value={settingsDraft.potSplitPercent}
-                            onChange={(e) =>
-                              setSettingsDraft((s) => ({
-                                ...s,
-                                potSplitPercent: sanitizeIntegerInput(e.target.value, 3),
-                              }))
-                            }
-                            className="w-full h-10 px-3 rounded-lg border border-hairline bg-surface font-mono text-base sm:text-sm text-ink tabular-nums focus:border-field-800 dark:focus:border-gold-400 focus:outline-none"
-                          />
-                          <p className="text-[11px] text-ink-muted mt-1 leading-snug">
-                            Keep at 0% so 100% of optional donations stay with the team and prizes come from the Fixed Prize Pool.
-                          </p>
-                        </div>
-
                         <div>
                           <div className="flex items-center justify-between mb-1">
                             <span className="text-xs font-medium text-ink-muted">

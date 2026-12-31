@@ -107,21 +107,13 @@ export function AdminPurchaseForm({ overview, onSuccess }: AdminPurchaseFormProp
 
   const financialPreview = useMemo(() => {
     const paidCents = Math.max(0, Math.round((Number(amountDollars) || 0) * 100));
-    if (effectiveMode === 'america_mode') {
-      return {
-        paidCents,
-        potCents: 0,
-        teamNetCents: paidCents,
-      };
-    }
-    const baseCents = squareCount * config.squarePriceCents;
-    const potCents = Math.min(paidCents, Math.round((baseCents * config.potSplitPercent) / 100));
+    const potCents = Math.round((paidCents * config.potSplitPercent) / 100);
     return {
       paidCents,
       potCents,
       teamNetCents: Math.max(0, paidCents - potCents),
     };
-  }, [amountDollars, effectiveMode, squareCount, config.squarePriceCents, config.potSplitPercent]);
+  }, [amountDollars, config.potSplitPercent]);
 
   const cellSnapshots: GridCellSnapshot[] = useMemo(
     () =>

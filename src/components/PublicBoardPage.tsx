@@ -194,7 +194,7 @@ export function PublicBoardPage({ onNavigateAdmin }: PublicBoardPageProps) {
                       Super Bowl Squares
                     </h1>
                     <p className="text-xs text-[#FFF2E1]/90 mt-1 truncate">
-                      {board.config.teamAName} vs. {board.config.teamBName} · Free entry · Fixed prizes · Optional team fundraiser
+                      {board.config.teamAName} vs. {board.config.teamBName} · Free entry · {board.config.potSplitPercent}% prize pool · {100 - board.config.potSplitPercent}% to {board.config.orgName}
                     </p>
                   </div>
                 </div>
@@ -210,14 +210,18 @@ export function PublicBoardPage({ onNavigateAdmin }: PublicBoardPageProps) {
                 </div>
 
                 <div className="bg-surface px-2.5 py-2 sm:px-4 sm:py-2.5">
-                  <div className="text-[11px] text-ink-muted truncate">Fixed Prizes</div>
+                  <div className="text-[11px] text-ink-muted truncate">
+                    Prize Pool ({board.config.potSplitPercent}%)
+                  </div>
                   <div className="font-mono text-base sm:text-xl font-bold text-field-800 dark:text-field-300 tabular-nums leading-tight mt-0.5">
                     {formatDollars(board.stats.prizePotCents)}
                   </div>
                 </div>
 
                 <div className="bg-surface px-2.5 py-2 sm:px-4 sm:py-2.5">
-                  <div className="text-[11px] text-ink-muted truncate">{board.config.orgName} Raised</div>
+                  <div className="text-[11px] text-ink-muted truncate">
+                    {board.config.orgName} ({100 - board.config.potSplitPercent}%)
+                  </div>
                   <div className="font-mono text-base sm:text-xl font-bold text-gold-600 dark:text-gold-400 tabular-nums leading-tight mt-0.5">
                     {formatDollars(board.stats.organizerNetCents)}
                   </div>
@@ -282,7 +286,10 @@ export function PublicBoardPage({ onNavigateAdmin }: PublicBoardPageProps) {
                     Support {board.config.orgName}
                   </h2>
                   <p className="text-xs sm:text-sm text-white/85 mt-1 leading-relaxed">
-                    Optional team donation — <strong className="text-white">not required to enter or win</strong>. 100% goes to {board.config.orgName} ({board.config.fundraiserNote.toLowerCase()}).
+                    Optional donation — <strong className="text-white">not required to enter or win</strong>.{' '}
+                    {board.config.potSplitPercent === 0
+                      ? `100% supports ${board.config.orgName} (${board.config.fundraiserNote.toLowerCase()}).`
+                      : `${100 - board.config.potSplitPercent}% supports ${board.config.orgName} (${board.config.fundraiserNote.toLowerCase()}) and ${board.config.potSplitPercent}% funds the quarterly prize pool.`}
                     {board.config.squarePriceCents > 0
                       ? ` Suggested: ${formatDollars(board.config.squarePriceCents)}.`
                       : ''}
@@ -340,7 +347,7 @@ export function PublicBoardPage({ onNavigateAdmin }: PublicBoardPageProps) {
                 </div>
               </div>
 
-              {/* Right: Free Entry Instructions, Fixed Prizes & California Official Rules */}
+              {/* Right: Free Entry Instructions, Percentage Prize Pool & Official Rules */}
               <div
                 id="pricing"
                 className="lg:col-span-7 scroll-mt-16 rounded-xl bg-surface border border-hairline p-4 sm:p-5 flex flex-col justify-between gap-3"
@@ -371,10 +378,10 @@ export function PublicBoardPage({ onNavigateAdmin }: PublicBoardPageProps) {
                     <div className="pt-3 flex items-baseline justify-between gap-3">
                       <div className="min-w-0">
                         <div className="text-sm font-semibold text-ink">
-                          Fixed Team &amp; Sponsor Prizes
+                          Prize Pool ({board.config.potSplitPercent}% of Contributions)
                         </div>
                         <p className="text-xs text-ink-muted mt-0.5 leading-relaxed">
-                          Prizes are fixed upfront by {board.config.orgName} &amp; sponsors, independent of donations. 0–9 digits lock randomly before kickoff.
+                          {board.config.potSplitPercent}% of total contributions funds the 4 quarterly prizes and {100 - board.config.potSplitPercent}% supports {board.config.orgName}. 0–9 digits lock randomly before kickoff.
                         </p>
                       </div>
                       <div className="font-mono text-lg font-bold text-gold-600 dark:text-gold-400 tabular-nums shrink-0">

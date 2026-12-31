@@ -14,7 +14,6 @@ export interface DefaultOrgSeed {
   squarePriceCents: number;
   americaModePriceCents: number;
   potSplitPercent: number;
-  fixedPrizePoolCents: number;
   venmoHandle: string;
   venmoUrl: string;
   organizers: readonly string[];
@@ -35,8 +34,7 @@ export const HOTSHOTS_ORG_SEED: DefaultOrgSeed = {
   customPickLabel: DEFAULT_CUSTOM_PICK_LABEL,
   squarePriceCents: 2000,
   americaModePriceCents: 10000,
-  potSplitPercent: 0,
-  fixedPrizePoolCents: 20000,
+  potSplitPercent: 10,
   venmoHandle: '@HotShotsSoftball',
   venmoUrl: 'https://venmo.com/u/HotShotsSoftball',
   organizers: ['Mikey', 'Ivory', 'Josh'],
