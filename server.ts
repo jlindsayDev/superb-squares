@@ -1482,6 +1482,10 @@ async function startServer(): Promise<void> {
       return `${proto}://${rawHost}`;
     };
 
+    app.head(['/', '/admin'], (_req, res) => {
+      res.status(200).setHeader('Content-Type', 'text/html; charset=utf-8').end();
+    });
+
     app.get(['/', '/admin'], (req, res, next) => {
       if (!req.accepts('html')) {
         next();
@@ -1548,7 +1552,8 @@ async function startServer(): Promise<void> {
       }
       process.exit(0);
     });
-    setTimeout(() => process.exit(0), 1500).unref();
+    httpServer.closeAllConnections?.();
+    setTimeout(() => process.exit(0), 500).unref();
   };
 
   process.once('SIGTERM', shutdown);

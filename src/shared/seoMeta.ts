@@ -25,7 +25,7 @@ export function injectShareMetaTags(html: string, ctx: ShareMetaContext): string
   const title = 'Palm Springs Hotshots – Super Bowl Squares';
   const siteName = 'Palm Springs Hotshots';
   const description =
-    'Free-entry Super Bowl Squares community board with fixed team prizes and optional Palm Springs Hotshots fundraiser. No purchase necessary.';
+    'Free-entry Super Bowl Squares community board with quarterly prizes and optional Palm Springs Hotshots fundraiser. No purchase necessary.';
 
   let out = html;
 
