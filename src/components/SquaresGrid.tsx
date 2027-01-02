@@ -5,8 +5,8 @@ import { formatOrganizerList } from '../shared/orgs.ts';
 import {
   formatDollars,
   formatScoreEndingLabel,
-  formatSquareCoord,
   getShortName,
+  getSquareNumber,
 } from '../lib/format.ts';
 import { Star, Trophy, X } from 'lucide-react';
 
@@ -217,12 +217,14 @@ export function SquaresGrid({
                           'bg-field-50 dark:bg-field-900/40 text-ink hover:bg-field-100/80 dark:hover:bg-field-900/65';
                       }
 
+                      const squareNumber = getSquareNumber(cell.rowIndex, cell.colIndex);
+
                       return (
                         <button
                           key={cell.id}
                           type="button"
                           onClick={() => setSelectedSquare(cell)}
-                          aria-label={`Square ${formatScoreEndingLabel(
+                          aria-label={`${formatScoreEndingLabel(
                             config.teamAName,
                             config.teamBName,
                             cell.rowIndex,
@@ -244,6 +246,16 @@ export function SquaresGrid({
                                 : ''
                           }`}
                         >
+                          {isTaken && (
+                            <span
+                              className={`absolute top-0.5 left-1 font-mono text-[8px] sm:text-[9px] leading-none tabular-nums pointer-events-none ${
+                                isWinner ? 'text-white/55' : 'text-ink-muted/55'
+                              }`}
+                            >
+                              {squareNumber}
+                            </span>
+                          )}
+
                           {isAmerica && !isWinner && (
                             <span
                               title={`${config.customPickLabel} Score Pick`}
@@ -262,20 +274,15 @@ export function SquaresGrid({
 
                           {isTaken && cell.supporterName ? (
                             <span
-                              className={`text-[10px] sm:text-xs font-semibold leading-tight line-clamp-2 break-words w-full ${
+                              className={`text-[10px] sm:text-xs font-semibold leading-tight line-clamp-2 break-words w-full pt-1 ${
                                 isWinner ? 'text-white' : 'text-ink'
                               }`}
                             >
                               {getShortName(cell.supporterName)}
                             </span>
                           ) : (
-                            <span className="font-mono text-[9px] sm:text-[10px] text-ink-muted/60 tabular-nums">
-                              {formatSquareCoord(
-                                cell.rowIndex,
-                                cell.colIndex,
-                                config.rowNumbers,
-                                config.colNumbers
-                              )}
+                            <span className="font-mono text-xs sm:text-sm font-medium text-ink-muted/75 tabular-nums">
+                              {squareNumber}
                             </span>
                           )}
                         </button>
@@ -405,8 +412,7 @@ export function SquaresGrid({
 
               {selectedSquare.supporterId === null && (
                 <p className="text-xs text-ink-muted leading-relaxed">
-                  No purchase or donation necessary to enter or win. Contact{' '}
-                  <strong className="text-ink">{contactsDisplay}</strong> to claim a free random square on the board.
+                  Open square — contact <strong className="text-ink">{contactsDisplay}</strong> to claim it.
                 </p>
               )}
             </div>
@@ -418,7 +424,7 @@ export function SquaresGrid({
                   onClick={() => setSelectedSquare(null)}
                   className="flex-1 min-h-[44px] px-4 py-2 rounded-lg bg-field-800 dark:bg-field-700 text-white text-sm font-semibold text-center hover:bg-field-700 dark:hover:bg-field-600 transition-colors flex items-center justify-center"
                 >
-                  How to Enter Free
+                  Pay &amp; Claim
                 </a>
               ) : (
                 <button

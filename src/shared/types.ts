@@ -2,6 +2,8 @@ export type PurchaseMode = 'standard' | 'america_mode';
 
 export type QuarterKey = 'Q1' | 'Q2' | 'Q3' | 'Q4';
 
+export type PayoutMode = 'fixed' | 'percentage';
+
 export interface BoardConfig {
   orgId: string;
   orgSubdomain: string;
@@ -9,6 +11,13 @@ export interface BoardConfig {
   orgSubtitle: string;
   orgShortMark: string;
   fundraiserNote: string;
+  eventName: string;
+  eventDate: string;
+  payoutMode: PayoutMode;
+  fixedQ1Cents: number;
+  fixedQ2Cents: number;
+  fixedQ3Cents: number;
+  fixedQ4Cents: number;
   customPickEnabled: boolean;
   customPickLabel: string;
   teamAName: string;

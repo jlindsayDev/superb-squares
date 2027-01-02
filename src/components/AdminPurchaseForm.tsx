@@ -16,7 +16,7 @@ interface AdminPurchaseFormProps {
 
 const DIGITS = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9] as const;
 const MAX_SQUARES_PER_PURCHASE = 5;
-type PaymentMethod = 'Free Entry' | 'Venmo' | 'Cash' | 'Check' | 'Other';
+type PaymentMethod = 'Venmo' | 'Cash' | 'Check' | 'Other';
 
 function sanitizeDecimalInput(raw: string): string {
   const cleaned = raw.replace(/[^0-9.]/g, '');
@@ -34,7 +34,6 @@ export function AdminPurchaseForm({ overview, onSuccess }: AdminPurchaseFormProp
   const [supporterContact, setSupporterContact] = useState('');
 
   const [purchaseMode, setPurchaseMode] = useState<PurchaseMode>('standard');
-  const [entryType, setEntryType] = useState<'donation' | 'free'>('donation');
   const [squareCount, setSquareCount] = useState<number>(1);
   const [amountDollars, setAmountDollars] = useState<string>(
     String(config.squarePriceCents / 100)
@@ -70,50 +69,33 @@ export function AdminPurchaseForm({ overview, onSuccess }: AdminPurchaseFormProp
 
   const effectiveMode: PurchaseMode = config.customPickEnabled ? purchaseMode : 'standard';
 
-  // Keep default dollar amount synced when mode, entry type, quantity, or configured amounts change
+  // Keep default dollar amount synced when mode, quantity, or configured amounts change
   useEffect(() => {
     if (effectiveMode === 'america_mode') {
-      setEntryType('donation');
       setAmountDollars(String(config.americaModePriceCents / 100));
-      setPaymentMethod((prev) => (prev === 'Free Entry' ? 'Venmo' : prev));
-    } else if (entryType === 'free') {
-      setAmountDollars('0');
-      setPaymentMethod('Free Entry');
     } else {
       setAmountDollars(String((squareCount * config.squarePriceCents) / 100));
     }
-  }, [effectiveMode, entryType, squareCount, config.squarePriceCents, config.americaModePriceCents]);
-
-  function handleEntryTypeChange(nextType: 'donation' | 'free') {
-    setEntryType(nextType);
-    if (nextType === 'free') {
-      setAmountDollars('0');
-      setPaymentMethod('Free Entry');
-    } else {
-      setAmountDollars(String((squareCount * config.squarePriceCents) / 100));
-      setPaymentMethod((prev) => (prev === 'Free Entry' ? 'Venmo' : prev));
-    }
-  }
+  }, [effectiveMode, squareCount, config.squarePriceCents, config.americaModePriceCents]);
 
   function handleSquareCountSelect(nextCount: number) {
     const clamped = Math.max(1, Math.min(maxSelectableSquares, nextCount));
     setSquareCount(clamped);
-    if (entryType === 'free') {
-      setAmountDollars('0');
-    } else {
-      setAmountDollars(String((clamped * config.squarePriceCents) / 100));
-    }
+    setAmountDollars(String((clamped * config.squarePriceCents) / 100));
   }
 
   const financialPreview = useMemo(() => {
     const paidCents = Math.max(0, Math.round((Number(amountDollars) || 0) * 100));
-    const potCents = Math.round((paidCents * config.potSplitPercent) / 100);
+    const potCents =
+      config.payoutMode === 'percentage'
+        ? Math.round((paidCents * config.potSplitPercent) / 100)
+        : 0;
     return {
       paidCents,
       potCents,
       teamNetCents: Math.max(0, paidCents - potCents),
     };
-  }, [amountDollars, config.potSplitPercent]);
+  }, [amountDollars, config.payoutMode, config.potSplitPercent]);
 
   const cellSnapshots: GridCellSnapshot[] = useMemo(
     () =>
@@ -172,9 +154,9 @@ export function AdminPurchaseForm({ overview, onSuccess }: AdminPurchaseFormProp
     e.preventDefault();
     setError(null);
 
-    const numericAmount = entryType === 'free' && effectiveMode === 'standard' ? 0 : Number(amountDollars);
+    const numericAmount = Number(amountDollars);
     if (!Number.isFinite(numericAmount) || numericAmount < 0) {
-      setError('Enter a valid amount ($0 for a free entry).');
+      setError('Enter a valid amount ($0 or more).');
       return;
     }
 
@@ -261,13 +243,11 @@ export function AdminPurchaseForm({ overview, onSuccess }: AdminPurchaseFormProp
       setSquareCount(1);
       setNotes('');
       setAmountDollars(
-        entryType === 'free' && effectiveMode === 'standard'
-          ? '0'
-          : String(
-              (effectiveMode === 'america_mode'
-                ? updatedOverview.config.americaModePriceCents
-                : updatedOverview.config.squarePriceCents) / 100
-            )
+        String(
+          (effectiveMode === 'america_mode'
+            ? updatedOverview.config.americaModePriceCents
+            : updatedOverview.config.squarePriceCents) / 100
+        )
       );
 
       onSuccess(updatedOverview, toastMsg);
@@ -414,105 +394,61 @@ export function AdminPurchaseForm({ overview, onSuccess }: AdminPurchaseFormProp
         </div>
       )}
 
-      {/* Quantity Select + Optional Donation / Free Entry Details (or Score-Digit Pickers) */}
+      {/* Quantity Select + Payment Details (or Score-Digit Pickers) */}
       {effectiveMode === 'standard' ? (
-        <div className="space-y-3">
-          {/* Free Entry ($0) vs Optional Donation quick switch */}
-          <div className="grid grid-cols-2 gap-2">
-            <button
-              type="button"
-              onClick={() => handleEntryTypeChange('donation')}
-              aria-pressed={entryType === 'donation'}
-              className={`min-h-[42px] px-3 py-1.5 rounded-lg border text-xs sm:text-sm font-semibold transition-colors cursor-pointer ${
-                entryType === 'donation'
-                  ? 'border-field-800 dark:border-field-400 bg-field-50 dark:bg-field-900/40 text-field-900 dark:text-field-200'
-                  : 'border-hairline bg-surface text-ink-muted hover:text-ink'
-              }`}
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+          <div>
+            <label htmlFor="square-qty" className="block text-xs font-medium text-ink-muted mb-1">
+              Squares
+            </label>
+            <select
+              id="square-qty"
+              value={squareCount}
+              onChange={(e) => handleSquareCountSelect(Number(e.target.value))}
+              className="w-full h-11 px-3 rounded-lg border border-hairline bg-surface text-base sm:text-sm font-medium text-ink focus:border-field-800 dark:focus:border-gold-400 focus:outline-none"
             >
-              Optional Donation
-            </button>
-            <button
-              type="button"
-              onClick={() => handleEntryTypeChange('free')}
-              aria-pressed={entryType === 'free'}
-              className={`min-h-[42px] px-3 py-1.5 rounded-lg border text-xs sm:text-sm font-semibold transition-colors cursor-pointer ${
-                entryType === 'free'
-                  ? 'border-field-800 dark:border-field-400 bg-field-50 dark:bg-field-900/40 text-field-900 dark:text-field-200'
-                  : 'border-hairline bg-surface text-ink-muted hover:text-ink'
-              }`}
-            >
-              Free Entry ($0)
-            </button>
+              {Array.from({ length: maxSelectableSquares }, (_, i) => i + 1).map((n) => (
+                <option key={n} value={n}>
+                  {n} {n === 1 ? 'square' : 'squares'}
+                  {config.squarePriceCents > 0
+                    ? ` (${formatDollars(n * config.squarePriceCents)})`
+                    : ''}
+                </option>
+              ))}
+            </select>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+          <div className="grid grid-cols-2 sm:col-span-2 gap-2.5">
             <div>
-              <label htmlFor="square-qty" className="block text-xs font-medium text-ink-muted mb-1">
-                Squares
+              <label htmlFor="donation-amt" className="block text-xs font-medium text-ink-muted mb-1">
+                Amount ($)
               </label>
-              <select
-                id="square-qty"
-                value={squareCount}
-                onChange={(e) => handleSquareCountSelect(Number(e.target.value))}
-                className="w-full h-11 px-3 rounded-lg border border-hairline bg-surface text-base sm:text-sm font-medium text-ink focus:border-field-800 dark:focus:border-gold-400 focus:outline-none"
-              >
-                {Array.from({ length: maxSelectableSquares }, (_, i) => i + 1).map((n) => (
-                  <option key={n} value={n}>
-                    {n} {n === 1 ? 'square' : 'squares'}
-                    {entryType === 'free'
-                      ? ' (Free)'
-                      : config.squarePriceCents > 0
-                        ? ` (${formatDollars(n * config.squarePriceCents)} suggested)`
-                        : ''}
-                  </option>
-                ))}
-              </select>
+              <input
+                id="donation-amt"
+                type="text"
+                inputMode="decimal"
+                autoComplete="off"
+                value={amountDollars}
+                onChange={(e) => setAmountDollars(sanitizeDecimalInput(e.target.value))}
+                className="w-full h-11 px-3 rounded-lg border border-hairline bg-surface font-mono text-base sm:text-sm text-ink tabular-nums focus:border-field-800 dark:focus:border-gold-400 focus:outline-none"
+              />
             </div>
 
-            <div className="grid grid-cols-2 sm:col-span-2 gap-2.5">
-              <div>
-                <label htmlFor="donation-amt" className="block text-xs font-medium text-ink-muted mb-1">
-                  Donation ($)
-                </label>
-                <input
-                  id="donation-amt"
-                  type="text"
-                  inputMode="decimal"
-                  autoComplete="off"
-                  disabled={entryType === 'free'}
-                  value={entryType === 'free' ? '0' : amountDollars}
-                  onChange={(e) => setAmountDollars(sanitizeDecimalInput(e.target.value))}
-                  className="w-full h-11 px-3 rounded-lg border border-hairline bg-surface disabled:bg-chalk disabled:text-ink-muted font-mono text-base sm:text-sm text-ink tabular-nums focus:border-field-800 dark:focus:border-gold-400 focus:outline-none"
-                />
-              </div>
-
-              <div>
-                <label htmlFor="payment-method" className="block text-xs font-medium text-ink-muted mb-1">
-                  Method
-                </label>
-                <select
-                  id="payment-method"
-                  value={paymentMethod}
-                  onChange={(e) => {
-                    const next = e.target.value as PaymentMethod;
-                    setPaymentMethod(next);
-                    if (next === 'Free Entry') {
-                      setEntryType('free');
-                      setAmountDollars('0');
-                    } else if (entryType === 'free') {
-                      setEntryType('donation');
-                      setAmountDollars(String((squareCount * config.squarePriceCents) / 100));
-                    }
-                  }}
-                  className="w-full h-11 px-3 rounded-lg border border-hairline bg-surface text-base sm:text-sm text-ink focus:border-field-800 dark:focus:border-gold-400 focus:outline-none"
-                >
-                  <option value="Free Entry">Free Entry</option>
-                  <option value="Venmo">Venmo</option>
-                  <option value="Cash">Cash</option>
-                  <option value="Check">Check</option>
-                  <option value="Other">Other</option>
-                </select>
-              </div>
+            <div>
+              <label htmlFor="payment-method" className="block text-xs font-medium text-ink-muted mb-1">
+                Method
+              </label>
+              <select
+                id="payment-method"
+                value={paymentMethod}
+                onChange={(e) => setPaymentMethod(e.target.value as PaymentMethod)}
+                className="w-full h-11 px-3 rounded-lg border border-hairline bg-surface text-base sm:text-sm text-ink focus:border-field-800 dark:focus:border-gold-400 focus:outline-none"
+              >
+                <option value="Venmo">Venmo</option>
+                <option value="Cash">Cash</option>
+                <option value="Check">Check</option>
+                <option value="Other">Other</option>
+              </select>
             </div>
           </div>
         </div>
@@ -521,7 +457,7 @@ export function AdminPurchaseForm({ overview, onSuccess }: AdminPurchaseFormProp
           <div className="grid grid-cols-2 gap-2.5">
             <div>
               <label htmlFor="am-amount" className="block text-xs font-medium text-ink-muted mb-1">
-                Donation ($)
+                Amount ($)
               </label>
               <input
                 id="am-amount"
@@ -715,7 +651,7 @@ export function AdminPurchaseForm({ overview, onSuccess }: AdminPurchaseFormProp
           type="text"
           value={notes}
           onChange={(e) => setNotes(e.target.value)}
-          placeholder="e.g. Free entry request or cash at practice"
+          placeholder="e.g. Paid cash at practice"
           maxLength={240}
           className="w-full h-11 px-3 rounded-lg border border-hairline bg-surface text-base sm:text-sm text-ink placeholder:text-ink-muted/65 focus:border-field-800 dark:focus:border-gold-400 focus:outline-none"
         />
@@ -724,16 +660,11 @@ export function AdminPurchaseForm({ overview, onSuccess }: AdminPurchaseFormProp
       {/* Live Split Summary + Submit */}
       <div className="pt-3 border-t border-hairline flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div className="text-xs text-ink-muted">
-          {financialPreview.paidCents === 0 ? (
+          {config.payoutMode === 'fixed' ? (
             <span>
-              <strong className="font-mono text-field-800 dark:text-field-300">Free entry ($0)</strong>
-              {' · '}Equal odds
-            </span>
-          ) : config.potSplitPercent === 0 ? (
-            <span>
-              100% supports {config.orgName}{' '}
-              <strong className="font-mono text-gold-600 dark:text-gold-400 tabular-nums">
-                {formatDollars(financialPreview.teamNetCents)}
+              Total:{' '}
+              <strong className="font-mono text-ink tabular-nums">
+                {formatDollars(financialPreview.paidCents)}
               </strong>
             </span>
           ) : (

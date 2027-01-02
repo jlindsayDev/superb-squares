@@ -39,6 +39,10 @@ export function getInitials(fullName: string): string {
   return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
 }
 
+export function getSquareNumber(rowIndex: number, colIndex: number): number {
+  return rowIndex * 10 + colIndex + 1;
+}
+
 export function formatSquareCoord(
   rowIndex: number,
   colIndex: number,
@@ -52,7 +56,7 @@ export function formatSquareCoord(
     const rowLabel = rowDigit !== null ? String(rowDigit) : '?';
     return `${colLabel}-${rowLabel}`;
   }
-  return `C${colIndex + 1}-R${rowIndex + 1}`;
+  return `#${getSquareNumber(rowIndex, colIndex)}`;
 }
 
 export function formatScoreEndingLabel(
@@ -63,14 +67,15 @@ export function formatScoreEndingLabel(
   rowNumbers: (number | null)[] | null,
   colNumbers: (number | null)[] | null
 ): string {
+  const squareNum = getSquareNumber(rowIndex, colIndex);
   const colDigit = colNumbers?.[colIndex] ?? null;
   const rowDigit = rowNumbers?.[rowIndex] ?? null;
   if (colDigit !== null || rowDigit !== null) {
     const aPart = colDigit !== null ? `_${colDigit}` : '?';
     const bPart = rowDigit !== null ? `_${rowDigit}` : '?';
-    return `${teamAName} ${aPart} · ${teamBName} ${bPart}`;
+    return `Square #${squareNum} · ${teamAName} ${aPart} · ${teamBName} ${bPart}`;
   }
-  return `Row ${rowIndex + 1} · Column ${colIndex + 1}`;
+  return `Square #${squareNum}`;
 }
 
 export function formatTimestamp(isoOrSqliteUtc: string): string {

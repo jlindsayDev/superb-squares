@@ -30,10 +30,10 @@ export function PublicScoreboard({
   return (
     <section id="scoreboard" aria-label="Quarterly Scoreboard" className="scroll-mt-16">
       <div className="flex items-center justify-between gap-2 mb-1.5 px-0.5">
-        <span className="text-xs font-semibold text-ink">Quarter Scores</span>
+        <span className="text-xs font-semibold text-ink">Payouts &amp; Scores</span>
         <span className="text-[11px] text-ink-muted truncate">
           {config.numbersLocked
-            ? 'Numbers locked · Tap winner to highlight'
+            ? 'Numbers locked · Tap winner'
             : hasPartialReveal
               ? `${config.customPickLabel} digits live`
               : 'Numbers lock before kickoff'}
@@ -45,6 +45,10 @@ export function PublicScoreboard({
           const hasScore = q.teamAScore !== null && q.teamBScore !== null;
           const isSelected = activeQuarter === q.quarter;
           const hasWinner = q.winningSquare !== null;
+          const payoutDisplay =
+            config.payoutMode === 'percentage' && q.prizeCents === 0
+              ? `${q.payoutPercent}%`
+              : formatDollars(q.prizeCents);
 
           return (
             <button
@@ -65,7 +69,7 @@ export function PublicScoreboard({
                   {SHORT_QUARTER_LABELS[q.quarter] ?? q.label}
                 </span>
                 <span className="font-mono text-xs font-bold text-field-800 dark:text-field-300 tabular-nums">
-                  {formatDollars(q.prizeCents)}
+                  {payoutDisplay}
                 </span>
               </div>
 

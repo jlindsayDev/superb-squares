@@ -1,6 +1,11 @@
+import type { PayoutMode } from './types.ts';
+
 export const DEFAULT_ORG_SLUG = 'hotshots';
 
 export const DEFAULT_CUSTOM_PICK_LABEL = 'Pick-Your-Numbers';
+
+export const DEFAULT_EVENT_NAME = 'Super Bowl LXI';
+export const DEFAULT_EVENT_DATE = 'February 14, 2027';
 
 export interface DefaultOrgSeed {
   id: string;
@@ -9,6 +14,13 @@ export interface DefaultOrgSeed {
   subtitle: string;
   shortMark: string;
   fundraiserNote: string;
+  eventName: string;
+  eventDate: string;
+  payoutMode: PayoutMode;
+  fixedQ1Cents: number;
+  fixedQ2Cents: number;
+  fixedQ3Cents: number;
+  fixedQ4Cents: number;
   customPickEnabled: boolean;
   customPickLabel: string;
   squarePriceCents: number;
@@ -30,6 +42,13 @@ export const HOTSHOTS_ORG_SEED: DefaultOrgSeed = {
   subtitle: 'Palm Springs Hotshots Fundraiser',
   shortMark: 'HS',
   fundraiserNote: 'Team gear, travel & tournament fees',
+  eventName: DEFAULT_EVENT_NAME,
+  eventDate: DEFAULT_EVENT_DATE,
+  payoutMode: 'fixed',
+  fixedQ1Cents: 15000,
+  fixedQ2Cents: 15000,
+  fixedQ3Cents: 15000,
+  fixedQ4Cents: 30000,
   customPickEnabled: false,
   customPickLabel: DEFAULT_CUSTOM_PICK_LABEL,
   squarePriceCents: 2000,
@@ -38,8 +57,8 @@ export const HOTSHOTS_ORG_SEED: DefaultOrgSeed = {
   venmoHandle: '@HotShotsSoftball',
   venmoUrl: 'https://venmo.com/u/HotShotsSoftball',
   organizers: ['Mikey', 'Ivory', 'Josh'],
-  q1Pct: 15,
-  q2Pct: 25,
+  q1Pct: 20,
+  q2Pct: 20,
   q3Pct: 20,
   q4Pct: 40,
 };

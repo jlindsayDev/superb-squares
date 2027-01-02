@@ -933,7 +933,10 @@ async function startServer(): Promise<void> {
           chosenSquares = cryptoShuffle(openSquares).slice(0, requestedSquareCount);
         }
 
-        const potCents = Math.round((amountPaidCents * currentConfig.potSplitPercent) / 100);
+        const potCents =
+          currentConfig.payoutMode === 'percentage'
+            ? Math.round((amountPaidCents * currentConfig.potSplitPercent) / 100)
+            : 0;
         const organizerCents = amountPaidCents - potCents;
 
         const txRes = db
@@ -1169,6 +1172,26 @@ async function startServer(): Promise<void> {
         typeof b.fundraiserNote === 'string' && b.fundraiserNote.trim()
           ? b.fundraiserNote.trim().slice(0, 90)
           : existing.fundraiserNote;
+      const eventName =
+        typeof b.eventName === 'string' && b.eventName.trim()
+          ? b.eventName.trim().slice(0, 60)
+          : existing.eventName;
+      const eventDate =
+        typeof b.eventDate === 'string' && b.eventDate.trim()
+          ? b.eventDate.trim().slice(0, 60)
+          : existing.eventDate;
+      const payoutMode =
+        b.payoutMode === 'fixed' || b.payoutMode === 'percentage'
+          ? b.payoutMode
+          : existing.payoutMode;
+      const fixedQ1Cents =
+        b.fixedQ1Dollars !== undefined ? Math.round(Number(b.fixedQ1Dollars) * 100) : existing.fixedQ1Cents;
+      const fixedQ2Cents =
+        b.fixedQ2Dollars !== undefined ? Math.round(Number(b.fixedQ2Dollars) * 100) : existing.fixedQ2Cents;
+      const fixedQ3Cents =
+        b.fixedQ3Dollars !== undefined ? Math.round(Number(b.fixedQ3Dollars) * 100) : existing.fixedQ3Cents;
+      const fixedQ4Cents =
+        b.fixedQ4Dollars !== undefined ? Math.round(Number(b.fixedQ4Dollars) * 100) : existing.fixedQ4Cents;
 
       const customPickEnabled =
         typeof b.customPickEnabled === 'boolean' ? b.customPickEnabled : existing.customPickEnabled;
@@ -1181,23 +1204,33 @@ async function startServer(): Promise<void> {
       const teamBName = typeof b.teamBName === 'string' ? b.teamBName.trim().slice(0, 40) : '';
       const squarePriceCents = Math.round(Number(b.squarePriceDollars) * 100);
       const americaModePriceCents = Math.round(Number(b.americaModePriceDollars) * 100);
-      const potSplitPercent = Math.round(Number(b.potSplitPercent));
+      const potSplitPercent =
+        b.potSplitPercent !== undefined ? Math.round(Number(b.potSplitPercent)) : existing.potSplitPercent;
       const venmoHandle = typeof b.venmoHandle === 'string' ? b.venmoHandle.trim().slice(0, 50) : '';
       const venmoUrl = typeof b.venmoUrl === 'string' ? b.venmoUrl.trim().slice(0, 200) : '';
       const organizers = Array.isArray(b.organizers)
         ? sanitizeOrganizersList(b.organizers)
         : existing.organizers;
-      const q1Pct = Math.round(Number(b.q1Pct));
-      const q2Pct = Math.round(Number(b.q2Pct));
-      const q3Pct = Math.round(Number(b.q3Pct));
-      const q4Pct = Math.round(Number(b.q4Pct));
+      const q1Pct = b.q1Pct !== undefined ? Math.round(Number(b.q1Pct)) : existing.q1Pct;
+      const q2Pct = b.q2Pct !== undefined ? Math.round(Number(b.q2Pct)) : existing.q2Pct;
+      const q3Pct = b.q3Pct !== undefined ? Math.round(Number(b.q3Pct)) : existing.q3Pct;
+      const q4Pct = b.q4Pct !== undefined ? Math.round(Number(b.q4Pct)) : existing.q4Pct;
 
       if (!teamAName || !teamBName) {
         res.status(400).json({ error: 'Both matchup team names are required.' });
         return;
       }
       if (!Number.isFinite(squarePriceCents) || squarePriceCents < 0) {
-        res.status(400).json({ error: 'Suggested donation must be $0 or more.' });
+        res.status(400).json({ error: 'Square price must be $0 or more.' });
+        return;
+      }
+      if (
+        payoutMode === 'fixed' &&
+        [fixedQ1Cents, fixedQ2Cents, fixedQ3Cents, fixedQ4Cents].some(
+          (v) => !Number.isFinite(v) || v < 0
+        )
+      ) {
+        res.status(400).json({ error: 'Fixed quarter payouts must be $0 or more.' });
         return;
       }
       if (
@@ -1205,7 +1238,7 @@ async function startServer(): Promise<void> {
         (!Number.isFinite(americaModePriceCents) || americaModePriceCents < squarePriceCents)
       ) {
         res.status(400).json({
-          error: `${customPickLabel} amount must be at least the suggested donation.`,
+          error: `${customPickLabel} amount must be at least the square price.`,
         });
         return;
       }
@@ -1214,8 +1247,11 @@ async function startServer(): Promise<void> {
           ? americaModePriceCents
           : Math.max(squarePriceCents, existing.americaModePriceCents);
 
-      if (!Number.isFinite(potSplitPercent) || potSplitPercent < 0 || potSplitPercent > 100) {
-        res.status(400).json({ error: 'Prize pot split must be between 0% and 100%.' });
+      if (
+        payoutMode === 'percentage' &&
+        (!Number.isFinite(potSplitPercent) || potSplitPercent < 0 || potSplitPercent > 100)
+      ) {
+        res.status(400).json({ error: 'Prize pool percentage must be between 0% and 100%.' });
         return;
       }
       if (!venmoHandle || !isSafeHttpsUrl(venmoUrl)) {
@@ -1227,12 +1263,25 @@ async function startServer(): Promise<void> {
         return;
       }
       if (
-        [q1Pct, q2Pct, q3Pct, q4Pct].some((v) => !Number.isFinite(v) || v < 0 || v > 100) ||
-        q1Pct + q2Pct + q3Pct + q4Pct !== 100
+        payoutMode === 'percentage' &&
+        ([q1Pct, q2Pct, q3Pct, q4Pct].some((v) => !Number.isFinite(v) || v < 0 || v > 100) ||
+          q1Pct + q2Pct + q3Pct + q4Pct !== 100)
       ) {
         res.status(400).json({ error: 'Quarter payout percentages must add up to exactly 100%.' });
         return;
       }
+
+      const safePotSplit =
+        Number.isFinite(potSplitPercent) && potSplitPercent >= 0 && potSplitPercent <= 100
+          ? potSplitPercent
+          : existing.potSplitPercent;
+      const safeFixedQ1 = Number.isFinite(fixedQ1Cents) && fixedQ1Cents >= 0 ? fixedQ1Cents : existing.fixedQ1Cents;
+      const safeFixedQ2 = Number.isFinite(fixedQ2Cents) && fixedQ2Cents >= 0 ? fixedQ2Cents : existing.fixedQ2Cents;
+      const safeFixedQ3 = Number.isFinite(fixedQ3Cents) && fixedQ3Cents >= 0 ? fixedQ3Cents : existing.fixedQ3Cents;
+      const safeFixedQ4 = Number.isFinite(fixedQ4Cents) && fixedQ4Cents >= 0 ? fixedQ4Cents : existing.fixedQ4Cents;
+      const safePctsValid =
+        [q1Pct, q2Pct, q3Pct, q4Pct].every((v) => Number.isFinite(v) && v >= 0 && v <= 100) &&
+        q1Pct + q2Pct + q3Pct + q4Pct === 100;
 
       const saveSettings = db.transaction(() => {
         db.prepare(`
@@ -1248,6 +1297,13 @@ async function startServer(): Promise<void> {
             subtitle = ?,
             short_mark = ?,
             fundraiser_note = ?,
+            event_name = ?,
+            event_date = ?,
+            payout_mode = ?,
+            fixed_q1_cents = ?,
+            fixed_q2_cents = ?,
+            fixed_q3_cents = ?,
+            fixed_q4_cents = ?,
             custom_pick_enabled = ?,
             custom_pick_label = ?,
             square_price_cents = ?,
@@ -1270,21 +1326,28 @@ async function startServer(): Promise<void> {
           orgSubtitle,
           orgShortMark,
           fundraiserNote,
+          eventName,
+          eventDate,
+          payoutMode,
+          safeFixedQ1,
+          safeFixedQ2,
+          safeFixedQ3,
+          safeFixedQ4,
           customPickEnabled ? 1 : 0,
           customPickLabel,
           squarePriceCents,
           safeCustomPickPriceCents,
-          potSplitPercent,
+          safePotSplit,
           0,
           venmoHandle,
           venmoUrl,
           JSON.stringify(organizers),
           organizers[0] ?? '',
           organizers[1] ?? '',
-          q1Pct,
-          q2Pct,
-          q3Pct,
-          q4Pct,
+          safePctsValid ? q1Pct : existing.q1Pct,
+          safePctsValid ? q2Pct : existing.q2Pct,
+          safePctsValid ? q3Pct : existing.q3Pct,
+          safePctsValid ? q4Pct : existing.q4Pct,
           orgId
         );
       });

@@ -1,6 +1,10 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import type { AdminOverviewResponse, QuarterKey } from '../shared/types.ts';
-import { DEFAULT_CUSTOM_PICK_LABEL } from '../shared/orgs.ts';
+import type { AdminOverviewResponse, PayoutMode, QuarterKey } from '../shared/types.ts';
+import {
+  DEFAULT_CUSTOM_PICK_LABEL,
+  DEFAULT_EVENT_DATE,
+  DEFAULT_EVENT_NAME,
+} from '../shared/orgs.ts';
 import { getAdminHeaders } from '../lib/boardClient.ts';
 import {
   formatDollars,
@@ -12,6 +16,7 @@ import { countRevealedAxisNumbers } from '../shared/americaMode.ts';
 import { HOTSHOTS_BRAND_ASSETS } from '../lib/orgTheme.ts';
 import { AdminPasskeyGate } from './AdminPasskeyGate.tsx';
 import { AdminPurchaseForm } from './AdminPurchaseForm.tsx';
+import { BoardShareModal } from './BoardShareModal.tsx';
 import { ThemeToggle } from './ThemeToggle.tsx';
 import {
   ArrowLeft,
@@ -19,6 +24,7 @@ import {
   CheckCircle2,
   ChevronDown,
   Copy,
+  ImageDown,
   Link2,
   Lock,
   LogOut,
@@ -68,6 +74,7 @@ export function AdminDashboardPage({ onNavigateHome }: AdminDashboardPageProps) 
   const [activeTab, setActiveTab] = useState<AdminTab>('purchase');
   const [toast, setToast] = useState<string | null>(null);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
+  const [shareModalOpen, setShareModalOpen] = useState(false);
 
   // Score form state
   const [scoreDraft, setScoreDraft] = useState<
@@ -91,6 +98,13 @@ export function AdminDashboardPage({ onNavigateHome }: AdminDashboardPageProps) 
     orgSubtitle: '',
     orgShortMark: '',
     fundraiserNote: '',
+    eventName: DEFAULT_EVENT_NAME,
+    eventDate: DEFAULT_EVENT_DATE,
+    payoutMode: 'fixed' as PayoutMode,
+    fixedQ1Dollars: '150',
+    fixedQ2Dollars: '150',
+    fixedQ3Dollars: '150',
+    fixedQ4Dollars: '300',
     customPickEnabled: false,
     customPickLabel: DEFAULT_CUSTOM_PICK_LABEL,
     teamAName: '',
@@ -101,8 +115,8 @@ export function AdminDashboardPage({ onNavigateHome }: AdminDashboardPageProps) 
     venmoHandle: '',
     venmoUrl: '',
     organizers: ['Mikey', 'Ivory', 'Josh'] as string[],
-    q1Pct: '15',
-    q2Pct: '25',
+    q1Pct: '20',
+    q2Pct: '20',
     q3Pct: '20',
     q4Pct: '40',
   });
@@ -148,6 +162,13 @@ export function AdminDashboardPage({ onNavigateHome }: AdminDashboardPageProps) 
       orgSubtitle: data.config.orgSubtitle,
       orgShortMark: data.config.orgShortMark,
       fundraiserNote: data.config.fundraiserNote,
+      eventName: data.config.eventName,
+      eventDate: data.config.eventDate,
+      payoutMode: data.config.payoutMode,
+      fixedQ1Dollars: String(data.config.fixedQ1Cents / 100),
+      fixedQ2Dollars: String(data.config.fixedQ2Cents / 100),
+      fixedQ3Dollars: String(data.config.fixedQ3Cents / 100),
+      fixedQ4Dollars: String(data.config.fixedQ4Cents / 100),
       customPickEnabled: data.config.customPickEnabled,
       customPickLabel: data.config.customPickLabel,
       teamAName: data.config.teamAName,
@@ -296,6 +317,13 @@ export function AdminDashboardPage({ onNavigateHome }: AdminDashboardPageProps) 
           orgSubtitle: settingsDraft.orgSubtitle,
           orgShortMark: settingsDraft.orgShortMark,
           fundraiserNote: settingsDraft.fundraiserNote,
+          eventName: settingsDraft.eventName,
+          eventDate: settingsDraft.eventDate,
+          payoutMode: settingsDraft.payoutMode,
+          fixedQ1Dollars: Number(settingsDraft.fixedQ1Dollars),
+          fixedQ2Dollars: Number(settingsDraft.fixedQ2Dollars),
+          fixedQ3Dollars: Number(settingsDraft.fixedQ3Dollars),
+          fixedQ4Dollars: Number(settingsDraft.fixedQ4Dollars),
           customPickEnabled: settingsDraft.customPickEnabled,
           customPickLabel: settingsDraft.customPickLabel,
           teamAName: settingsDraft.teamAName,
@@ -442,6 +470,12 @@ export function AdminDashboardPage({ onNavigateHome }: AdminDashboardPageProps) 
     (Number(settingsDraft.q3Pct) || 0) +
     (Number(settingsDraft.q4Pct) || 0);
 
+  const fixedPayoutTotalCents =
+    Math.round((Number(settingsDraft.fixedQ1Dollars) || 0) * 100) +
+    Math.round((Number(settingsDraft.fixedQ2Dollars) || 0) * 100) +
+    Math.round((Number(settingsDraft.fixedQ3Dollars) || 0) * 100) +
+    Math.round((Number(settingsDraft.fixedQ4Dollars) || 0) * 100);
+
   if (inviteToken || !authenticated) {
     return (
       <AdminPasskeyGate
@@ -522,12 +556,20 @@ export function AdminDashboardPage({ onNavigateHome }: AdminDashboardPageProps) 
           </div>
         ) : overview ? (
           <>
-            {/* Compact Context Line */}
+            {/* Compact Context Line + Share Board Image Action */}
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-ink-muted px-0.5">
               <span>
                 <strong className="text-ink">{passkeyLabel}</strong> · {overview.config.teamAName} vs.{' '}
                 {overview.config.teamBName}
               </span>
+              <button
+                type="button"
+                onClick={() => setShareModalOpen(true)}
+                className="min-h-[38px] px-3 py-1.5 rounded-lg bg-field-800 hover:bg-field-900 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors shadow-xs"
+              >
+                <ImageDown className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Share Board Image</span>
+              </button>
             </div>
 
             {/* Compact Single-Row 4-Metric Financial Strip */}
@@ -544,7 +586,9 @@ export function AdminDashboardPage({ onNavigateHome }: AdminDashboardPageProps) 
 
               <div className="bg-surface px-2.5 py-2 sm:px-4 sm:py-2.5">
                 <div className="text-[11px] text-ink-muted truncate">
-                  Prize Pool ({overview.config.potSplitPercent}%)
+                  {overview.config.payoutMode === 'fixed'
+                    ? 'Payouts'
+                    : `Prize Pool (${overview.config.potSplitPercent}%)`}
                 </div>
                 <div className="font-mono text-sm sm:text-xl font-bold text-field-800 dark:text-field-300 tabular-nums mt-0.5">
                   {formatDollars(overview.stats.prizePotCents)}
@@ -553,7 +597,9 @@ export function AdminDashboardPage({ onNavigateHome }: AdminDashboardPageProps) 
 
               <div className="bg-surface px-2.5 py-2 sm:px-4 sm:py-2.5">
                 <div className="text-[11px] text-ink-muted truncate">
-                  {overview.config.orgName} ({100 - overview.config.potSplitPercent}%)
+                  {overview.config.payoutMode === 'fixed'
+                    ? `${overview.config.orgName} Net`
+                    : `${overview.config.orgName} (${100 - overview.config.potSplitPercent}%)`}
                 </div>
                 <div className="font-mono text-sm sm:text-xl font-bold text-gold-600 dark:text-gold-400 tabular-nums mt-0.5">
                   {formatDollars(overview.stats.organizerNetCents)}
@@ -950,36 +996,150 @@ export function AdminDashboardPage({ onNavigateHome }: AdminDashboardPageProps) 
                     </h2>
                   </div>
 
-                  {/* Essentials */}
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <div>
-                      <label className="block text-xs font-medium text-ink-muted mb-1">
-                        Prize Pool (%)
-                      </label>
-                      <input
-                        type="text"
-                        inputMode="numeric"
-                        pattern="[0-9]*"
-                        value={settingsDraft.potSplitPercent}
-                        onChange={(e) =>
-                          setSettingsDraft((s) => ({
-                            ...s,
-                            potSplitPercent: sanitizeIntegerInput(e.target.value, 3),
-                          }))
-                        }
-                        className="w-full h-11 px-3 rounded-lg border border-hairline bg-surface font-mono text-base sm:text-sm text-ink tabular-nums focus:border-field-800 dark:focus:border-gold-400 focus:outline-none"
-                      />
-                      <p className="text-[11px] text-ink-muted mt-1 leading-snug">
-                        {(() => {
-                          const pct = Math.max(0, Math.min(100, Number(settingsDraft.potSplitPercent) || 0));
-                          return `Prizes: ${pct}% · ${overview.config.orgName}: ${100 - pct}% (CA charitable raffle max is 10%)`;
-                        })()}
-                      </p>
+                  {/* Payout Structure: Fixed Dollar vs. Percentage of Pot */}
+                  <div className="rounded-xl border border-hairline bg-chalk/50 p-3.5 space-y-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-semibold text-ink">Payout Structure</span>
+                      <span className="font-mono text-xs font-semibold text-field-800 dark:text-field-300 tabular-nums">
+                        {settingsDraft.payoutMode === 'fixed'
+                          ? `Total: ${formatDollars(fixedPayoutTotalCents)}`
+                          : `${Math.max(0, Math.min(100, Number(settingsDraft.potSplitPercent) || 0))}% of pot`}
+                      </span>
                     </div>
 
-                    <div>
+                    <div className="grid grid-cols-2 gap-1.5 p-1 rounded-lg bg-surface border border-hairline">
+                      {(
+                        [
+                          ['fixed', 'Fixed Dollars'],
+                          ['percentage', 'Percentage'],
+                        ] as const
+                      ).map(([mode, label]) => (
+                        <button
+                          key={mode}
+                          type="button"
+                          onClick={() => setSettingsDraft((s) => ({ ...s, payoutMode: mode }))}
+                          aria-pressed={settingsDraft.payoutMode === mode}
+                          className={`min-h-[38px] px-3 py-1.5 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
+                            settingsDraft.payoutMode === mode
+                              ? 'bg-field-800 dark:bg-field-700 text-white'
+                              : 'text-ink-muted hover:text-ink'
+                          }`}
+                        >
+                          {label}
+                        </button>
+                      ))}
+                    </div>
+
+                    {settingsDraft.payoutMode === 'fixed' ? (
+                      <div className="grid grid-cols-4 gap-2">
+                        {(
+                          [
+                            ['fixedQ1Dollars', 'Q1 ($)'],
+                            ['fixedQ2Dollars', 'Half ($)'],
+                            ['fixedQ3Dollars', 'Q3 ($)'],
+                            ['fixedQ4Dollars', 'Final ($)'],
+                          ] as const
+                        ).map(([field, label]) => (
+                          <div key={field}>
+                            <label className="block text-[11px] text-ink-muted mb-1">
+                              {label}
+                            </label>
+                            <input
+                              type="text"
+                              inputMode="decimal"
+                              value={settingsDraft[field]}
+                              onChange={(e) =>
+                                setSettingsDraft((s) => ({
+                                  ...s,
+                                  [field]: sanitizeDecimalInput(e.target.value),
+                                }))
+                              }
+                              className="w-full h-10 px-2 rounded-lg border border-hairline bg-surface font-mono text-base sm:text-sm text-ink tabular-nums focus:border-field-800 dark:focus:border-gold-400 focus:outline-none"
+                            />
+                          </div>
+                        ))}
+                      </div>
+                    ) : (
+                      <div className="space-y-3">
+                        <div>
+                          <label className="block text-xs font-medium text-ink-muted mb-1">
+                            Prize Pool (% of total raised)
+                          </label>
+                          <input
+                            type="text"
+                            inputMode="numeric"
+                            pattern="[0-9]*"
+                            value={settingsDraft.potSplitPercent}
+                            onChange={(e) =>
+                              setSettingsDraft((s) => ({
+                                ...s,
+                                potSplitPercent: sanitizeIntegerInput(e.target.value, 3),
+                              }))
+                            }
+                            className="w-full h-10 px-3 rounded-lg border border-hairline bg-surface font-mono text-base sm:text-sm text-ink tabular-nums focus:border-field-800 dark:focus:border-gold-400 focus:outline-none"
+                          />
+                          <p className="text-[11px] text-ink-muted mt-1">
+                            {(() => {
+                              const pct = Math.max(0, Math.min(100, Number(settingsDraft.potSplitPercent) || 0));
+                              return `Prizes: ${pct}% · ${overview.config.orgName}: ${100 - pct}%`;
+                            })()}
+                          </p>
+                        </div>
+
+                        <div>
+                          <div className="flex items-center justify-between mb-1">
+                            <span className="text-xs font-medium text-ink-muted">
+                              Quarter Split (%)
+                            </span>
+                            <span
+                              className={`font-mono text-xs font-semibold tabular-nums ${
+                                pctTotal === 100
+                                  ? 'text-field-800 dark:text-field-300'
+                                  : 'text-red-700 dark:text-red-300'
+                              }`}
+                            >
+                              {pctTotal}% {pctTotal !== 100 ? '(must be 100%)' : ''}
+                            </span>
+                          </div>
+                          <div className="grid grid-cols-4 gap-2">
+                            {(
+                              [
+                                ['q1Pct', 'Q1'],
+                                ['q2Pct', 'Half'],
+                                ['q3Pct', 'Q3'],
+                                ['q4Pct', 'Final'],
+                              ] as const
+                            ).map(([field, label]) => (
+                              <div key={field}>
+                                <label className="block text-[11px] text-ink-muted mb-1">
+                                  {label}
+                                </label>
+                                <input
+                                  type="text"
+                                  inputMode="numeric"
+                                  pattern="[0-9]*"
+                                  value={settingsDraft[field]}
+                                  onChange={(e) =>
+                                    setSettingsDraft((s) => ({
+                                      ...s,
+                                      [field]: sanitizeIntegerInput(e.target.value, 3),
+                                    }))
+                                  }
+                                  className="w-full h-10 px-2 rounded-lg border border-hairline bg-surface font-mono text-base sm:text-sm text-ink tabular-nums focus:border-field-800 dark:focus:border-gold-400 focus:outline-none"
+                                />
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Essentials */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div className="sm:col-span-2">
                       <label className="block text-xs font-medium text-ink-muted mb-1">
-                        Suggested Donation ($)
+                        Price Per Square ($)
                       </label>
                       <input
                         type="text"
@@ -1104,9 +1264,6 @@ export function AdminDashboardPage({ onNavigateHome }: AdminDashboardPageProps) 
                         Allow custom score-digit picks
                       </span>
                     </label>
-                    <p className="text-[11px] text-ink-muted leading-snug">
-                      Keep off in California so free and donating entrants have equal odds.
-                    </p>
 
                     {settingsDraft.customPickEnabled && (
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-hairline">
@@ -1153,11 +1310,45 @@ export function AdminDashboardPage({ onNavigateHome }: AdminDashboardPageProps) 
                   {/* Collapsible Advanced Customization (Hidden by default to reduce clutter) */}
                   <details className="group rounded-xl border border-hairline bg-chalk/40">
                     <summary className="list-none px-3.5 py-3 min-h-[44px] flex items-center justify-between gap-2 text-xs font-semibold text-ink cursor-pointer select-none">
-                      <span>More Options (Teams, Payout Split &amp; Branding)</span>
+                      <span>More Options (Event, Teams &amp; Branding)</span>
                       <ChevronDown className="w-4 h-4 text-ink-muted transition-transform group-open:rotate-180" aria-hidden="true" />
                     </summary>
 
                     <div className="px-3.5 pb-4 pt-2 border-t border-hairline space-y-4">
+                      {/* Event Name & Date */}
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                        <div>
+                          <label className="block text-xs font-medium text-ink-muted mb-1">
+                            Event Name
+                          </label>
+                          <input
+                            type="text"
+                            value={settingsDraft.eventName}
+                            maxLength={60}
+                            placeholder={DEFAULT_EVENT_NAME}
+                            onChange={(e) =>
+                              setSettingsDraft((s) => ({ ...s, eventName: e.target.value }))
+                            }
+                            className="w-full h-10 px-3 rounded-lg border border-hairline bg-surface text-base sm:text-sm text-ink focus:border-field-800 dark:focus:border-gold-400 focus:outline-none"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-xs font-medium text-ink-muted mb-1">
+                            Event Date
+                          </label>
+                          <input
+                            type="text"
+                            value={settingsDraft.eventDate}
+                            maxLength={60}
+                            placeholder={DEFAULT_EVENT_DATE}
+                            onChange={(e) =>
+                              setSettingsDraft((s) => ({ ...s, eventDate: e.target.value }))
+                            }
+                            className="w-full h-10 px-3 rounded-lg border border-hairline bg-surface text-base sm:text-sm text-ink focus:border-field-800 dark:focus:border-gold-400 focus:outline-none"
+                          />
+                        </div>
+                      </div>
+
                       {/* Matchup */}
                       <div className="grid grid-cols-2 gap-2.5">
                         <div>
@@ -1185,55 +1376,6 @@ export function AdminDashboardPage({ onNavigateHome }: AdminDashboardPageProps) 
                             }
                             className="w-full h-10 px-3 rounded-lg border border-hairline bg-surface text-base sm:text-sm text-ink focus:border-field-800 dark:focus:border-gold-400 focus:outline-none"
                           />
-                        </div>
-                      </div>
-
-                      {/* Quarter Payouts */}
-                      <div className="space-y-2.5">
-                        <div>
-                          <div className="flex items-center justify-between mb-1">
-                            <span className="text-xs font-medium text-ink-muted">
-                              Quarter Payout Split (%)
-                            </span>
-                            <span
-                              className={`font-mono text-xs font-semibold tabular-nums ${
-                                pctTotal === 100
-                                  ? 'text-field-800 dark:text-field-300'
-                                  : 'text-red-700 dark:text-red-300'
-                              }`}
-                            >
-                              {pctTotal}% {pctTotal !== 100 ? '(must be 100%)' : ''}
-                            </span>
-                          </div>
-                          <div className="grid grid-cols-4 gap-2">
-                            {(
-                              [
-                                ['q1Pct', 'Q1'],
-                                ['q2Pct', 'Half'],
-                                ['q3Pct', 'Q3'],
-                                ['q4Pct', 'Final'],
-                              ] as const
-                            ).map(([field, label]) => (
-                              <div key={field}>
-                                <label className="block text-[11px] text-ink-muted mb-1">
-                                  {label}
-                                </label>
-                                <input
-                                  type="text"
-                                  inputMode="numeric"
-                                  pattern="[0-9]*"
-                                  value={settingsDraft[field]}
-                                  onChange={(e) =>
-                                    setSettingsDraft((s) => ({
-                                      ...s,
-                                      [field]: sanitizeIntegerInput(e.target.value, 3),
-                                    }))
-                                  }
-                                  className="w-full h-10 px-2 rounded-lg border border-hairline bg-surface font-mono text-base sm:text-sm text-ink tabular-nums focus:border-field-800 dark:focus:border-gold-400 focus:outline-none"
-                                />
-                              </div>
-                            ))}
-                          </div>
                         </div>
                       </div>
 
@@ -1276,7 +1418,10 @@ export function AdminDashboardPage({ onNavigateHome }: AdminDashboardPageProps) 
 
                   <button
                     type="submit"
-                    disabled={savingSettings || pctTotal !== 100}
+                    disabled={
+                      savingSettings ||
+                      (settingsDraft.payoutMode === 'percentage' && pctTotal !== 100)
+                    }
                     className="w-full sm:w-auto min-h-[46px] px-5 py-2.5 rounded-lg bg-field-800 dark:bg-field-700 text-white text-sm font-semibold hover:bg-field-700 dark:hover:bg-field-600 disabled:opacity-50 transition-colors cursor-pointer"
                   >
                     {savingSettings ? 'Saving…' : 'Save Settings'}
@@ -1452,6 +1597,11 @@ export function AdminDashboardPage({ onNavigateHome }: AdminDashboardPageProps) 
                 </div>
               </div>
             )}
+            <BoardShareModal
+              board={overview}
+              open={shareModalOpen}
+              onClose={() => setShareModalOpen(false)}
+            />
           </>
         ) : null}
       </main>

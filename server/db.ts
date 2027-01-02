@@ -8,6 +8,7 @@ import type {
   BoardConfig,
   BoardStats,
   PasskeyRecord,
+  PayoutMode,
   PublicBoardResponse,
   PurchaseMode,
   QuarterKey,
@@ -20,6 +21,8 @@ import type {
 import { parseAxisNumbersJson } from '../src/shared/americaMode.ts';
 import {
   DEFAULT_CUSTOM_PICK_LABEL,
+  DEFAULT_EVENT_DATE,
+  DEFAULT_EVENT_NAME,
   DEFAULT_ORG_SEEDS,
   DEFAULT_ORG_SLUG,
   parseOrganizersList,
@@ -216,6 +219,31 @@ if (tableExists('organizations') && !columnExists('organizations', 'organizers_j
   }
 }
 
+// One-time auto-upgrade for event name/date and fixed vs. percentage payout mode
+if (tableExists('organizations')) {
+  if (!columnExists('organizations', 'event_name')) {
+    db.exec(`ALTER TABLE organizations ADD COLUMN event_name TEXT NOT NULL DEFAULT 'Super Bowl LXI';`);
+  }
+  if (!columnExists('organizations', 'event_date')) {
+    db.exec(`ALTER TABLE organizations ADD COLUMN event_date TEXT NOT NULL DEFAULT 'February 14, 2027';`);
+  }
+  if (!columnExists('organizations', 'payout_mode')) {
+    db.exec(`ALTER TABLE organizations ADD COLUMN payout_mode TEXT NOT NULL DEFAULT 'fixed';`);
+  }
+  if (!columnExists('organizations', 'fixed_q1_cents')) {
+    db.exec(`ALTER TABLE organizations ADD COLUMN fixed_q1_cents INTEGER NOT NULL DEFAULT 15000;`);
+  }
+  if (!columnExists('organizations', 'fixed_q2_cents')) {
+    db.exec(`ALTER TABLE organizations ADD COLUMN fixed_q2_cents INTEGER NOT NULL DEFAULT 15000;`);
+  }
+  if (!columnExists('organizations', 'fixed_q3_cents')) {
+    db.exec(`ALTER TABLE organizations ADD COLUMN fixed_q3_cents INTEGER NOT NULL DEFAULT 15000;`);
+  }
+  if (!columnExists('organizations', 'fixed_q4_cents')) {
+    db.exec(`ALTER TABLE organizations ADD COLUMN fixed_q4_cents INTEGER NOT NULL DEFAULT 30000;`);
+  }
+}
+
 function ensureSquaresForOrg(orgId: string): void {
   const countRow = db
     .prepare('SELECT COUNT(*) as cnt FROM squares WHERE org_id = ?')
@@ -247,11 +275,12 @@ function ensureBaseRows(): void {
   const insertOrg = db.prepare(`
     INSERT OR IGNORE INTO organizations (
       id, subdomain, name, subtitle, short_mark, fundraiser_note,
+      event_name, event_date, payout_mode, fixed_q1_cents, fixed_q2_cents, fixed_q3_cents, fixed_q4_cents,
       square_price_cents, custom_pick_enabled, custom_pick_label, america_mode_price_cents,
       pot_split_percent, fixed_prize_pool_cents, numbers_locked, col_numbers_json, row_numbers_json,
       venmo_handle, venmo_url, contact_primary, contact_secondary, organizers_json,
       q1_pct, q2_pct, q3_pct, q4_pct
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, NULL, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, NULL, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
 
   for (const seed of DEFAULT_ORG_SEEDS) {
@@ -262,6 +291,13 @@ function ensureBaseRows(): void {
       seed.subtitle,
       seed.shortMark,
       seed.fundraiserNote,
+      seed.eventName,
+      seed.eventDate,
+      seed.payoutMode,
+      seed.fixedQ1Cents,
+      seed.fixedQ2Cents,
+      seed.fixedQ3Cents,
+      seed.fixedQ4Cents,
       seed.squarePriceCents,
       seed.customPickEnabled ? 1 : 0,
       seed.customPickLabel,
@@ -306,6 +342,13 @@ interface RawOrgRow {
   subtitle: string;
   short_mark: string;
   fundraiser_note: string;
+  event_name: string | null;
+  event_date: string | null;
+  payout_mode: string | null;
+  fixed_q1_cents: number | null;
+  fixed_q2_cents: number | null;
+  fixed_q3_cents: number | null;
+  fixed_q4_cents: number | null;
   square_price_cents: number;
   custom_pick_enabled: number;
   custom_pick_label: string;
@@ -342,6 +385,8 @@ export function getBoardConfig(orgId: string = DEFAULT_ORG_SLUG): BoardConfig {
     .prepare('SELECT team_a_name, team_b_name FROM game_state WHERE id = 1')
     .get() as RawGameStateRow;
 
+  const payoutMode: PayoutMode = row.payout_mode === 'percentage' ? 'percentage' : 'fixed';
+
   return {
     orgId: row.id,
     orgSubdomain: row.subdomain,
@@ -349,6 +394,13 @@ export function getBoardConfig(orgId: string = DEFAULT_ORG_SLUG): BoardConfig {
     orgSubtitle: row.subtitle,
     orgShortMark: row.short_mark,
     fundraiserNote: row.fundraiser_note,
+    eventName: row.event_name?.trim() || DEFAULT_EVENT_NAME,
+    eventDate: row.event_date?.trim() || DEFAULT_EVENT_DATE,
+    payoutMode,
+    fixedQ1Cents: row.fixed_q1_cents ?? 15000,
+    fixedQ2Cents: row.fixed_q2_cents ?? 15000,
+    fixedQ3Cents: row.fixed_q3_cents ?? 15000,
+    fixedQ4Cents: row.fixed_q4_cents ?? 30000,
     customPickEnabled: row.custom_pick_enabled === 1,
     customPickLabel: row.custom_pick_label || DEFAULT_CUSTOM_PICK_LABEL,
     teamAName: game.team_a_name,
@@ -427,8 +479,19 @@ export function getPublicBoard(orgId: string = DEFAULT_ORG_SLUG): PublicBoardRes
     }
   }
 
-  const prizePotCents = Math.round((totalsRow.total_collected * config.potSplitPercent) / 100);
-  const organizerNetCents = totalsRow.total_collected - prizePotCents;
+  const fixedByQuarter: Record<QuarterKey, number> = {
+    Q1: config.fixedQ1Cents,
+    Q2: config.fixedQ2Cents,
+    Q3: config.fixedQ3Cents,
+    Q4: config.fixedQ4Cents,
+  };
+  const isFixedPayout = config.payoutMode === 'fixed';
+  const prizePotCents = isFixedPayout
+    ? config.fixedQ1Cents + config.fixedQ2Cents + config.fixedQ3Cents + config.fixedQ4Cents
+    : Math.round((totalsRow.total_collected * config.potSplitPercent) / 100);
+  const organizerNetCents = isFixedPayout
+    ? Math.max(0, totalsRow.total_collected - prizePotCents)
+    : totalsRow.total_collected - prizePotCents;
 
   const stats: BoardStats = {
     totalSquares: 100,
@@ -464,8 +527,14 @@ export function getPublicBoard(orgId: string = DEFAULT_ORG_SLUG): PublicBoardRes
   }
 
   const quarters: QuarterResult[] = rawQuarters.map((q) => {
-    const payoutPercent = pctByQuarter[q.quarter];
-    const prizeCents = Math.round((stats.prizePotCents * payoutPercent) / 100);
+    const prizeCents = isFixedPayout
+      ? fixedByQuarter[q.quarter]
+      : Math.round((stats.prizePotCents * pctByQuarter[q.quarter]) / 100);
+    const payoutPercent = isFixedPayout
+      ? stats.prizePotCents > 0
+        ? Math.round((prizeCents / stats.prizePotCents) * 100)
+        : 0
+      : pctByQuarter[q.quarter];
     const hasScores = q.team_a_score !== null && q.team_b_score !== null;
     const teamADigit = hasScores ? q.team_a_score! % 10 : null;
     const teamBDigit = hasScores ? q.team_b_score! % 10 : null;
